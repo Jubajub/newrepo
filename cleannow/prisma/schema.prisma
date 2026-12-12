@@ -1,0 +1,112 @@
+// Schéma CleanNow — SQLite en local, compatible PostgreSQL
+// (changer `provider` en "postgresql" et DATABASE_URL suffit).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CLIENT
+  CLEANER
+  ADMIN
+}
+
+enum BookingStatus {
+  PENDING
+  ACCEPTED
+  ON_THE_WAY
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  AUTHORIZED
+  CAPTURED
+  REFUNDED
+}
+
+model User {
+  id           String          @id @default(cuid())
+  email        String          @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  role         Role            @default(CLIENT)
+  createdAt    DateTime        @default(now())
+  cleaner      CleanerProfile?
+  clientJobs   Booking[]       @relation("ClientBookings")
+  cleanerJobs  Booking[]       @relation("CleanerBookings")
+  reviewsGiven Review[]        @relation("ReviewAuthor")
+  reviewsGot   Review[]        @relation("ReviewTarget")
+}
+
+model CleanerProfile {
+  id                 String  @id @default(cuid())
+  userId             String  @unique
+  user               User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bio                String  @default("")
+  hourlyRate         Float   @default(25)
+  isAvailable        Boolean @default(false)
+  currentLat         Float?
+  currentLng         Float?
+  ratingAvg          Float   @default(0)
+  completedJobsCount Int     @default(0)
+  verified           Boolean @default(false)
+
+  @@index([isAvailable])
+}
+
+model Booking {
+  id            String        @id @default(cuid())
+  clientId      String
+  client        User          @relation("ClientBookings", fields: [clientId], references: [id])
+  cleanerId     String?
+  cleaner       User?         @relation("CleanerBookings", fields: [cleanerId], references: [id])
+  address       String
+  lat           Float
+  lng           Float
+  scheduledAt   DateTime?
+  durationHours Int
+  options       Json
+  totalPrice    Float
+  platformFee   Float
+  cleanerPayout Float
+  status        BookingStatus @default(PENDING)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  review        Review?
+  payment       Payment?
+
+  @@index([status])
+  @@index([clientId])
+  @@index([cleanerId])
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  bookingId String   @unique
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation("ReviewAuthor", fields: [authorId], references: [id])
+  targetId  String
+  target    User     @relation("ReviewTarget", fields: [targetId], references: [id])
+  rating    Int
+  comment   String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model Payment {
+  id           String        @id @default(cuid())
+  bookingId    String        @unique
+  booking      Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amount       Float
+  status       PaymentStatus @default(AUTHORIZED)
+  mockIntentId String        @unique
+  createdAt    DateTime      @default(now())
+}
