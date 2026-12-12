@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "CleanNow",
+    "slug": "cleannow",
+    "scheme": "cleannow",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F4F7FB",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "fr.cleannow.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "CleanNow utilise votre position pour trouver des prestataires proches et suivre les missions en direct.",
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true }
+      }
+    },
+    "android": {
+      "package": "fr.cleannow.app",
+      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "CleanNow utilise votre position pour trouver des prestataires proches et suivre les missions en direct."
+        }
+      ]
+    ]
+  }
+}
