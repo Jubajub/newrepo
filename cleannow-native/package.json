@@ -1,0 +1,31 @@
+{
+  "name": "cleannow-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CleanNow \u2014 marketplace de m\u00e9nage \u00e0 la demande (API + mobile)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "setup": "npm run setup --workspace @cleannow/api",
+    "dev:api": "npm run dev --workspace @cleannow/api",
+    "dev:mobile": "npm run start --workspace @cleannow/mobile",
+    "smoke": "npm run smoke --workspace @cleannow/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check:quality": "node scripts/check-quality.mjs",
+    "test": "npm run test --workspace @cleannow/shared && npm run smoke",
+    "verify": "npm run typecheck && npm run check:quality && npm test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-worklets": "0.13.0"
+  }
+}
