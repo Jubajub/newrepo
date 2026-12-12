@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { BadgeCheck, ChevronDown, Clock, Phone, Star } from "lucide-react-native";
 import {
   BOOKING_STATUS_LABELS,
@@ -24,6 +24,7 @@ import { useBookingRoom, useSocketEvent } from "../../../src/hooks/useSocket";
 import { api, queryKeys } from "../../../src/lib/api";
 import { formatDateTime, formatDistance, formatTime, initials } from "../../../src/lib/format";
 import { errorMessage } from "../../../src/lib/http";
+import { confirmAction, notify } from "../../../src/lib/dialogs";
 import { colors, radius, spacing } from "../../../src/theme";
 
 const STATUS_MESSAGES: Record<BookingDTO["status"], string> = {
@@ -84,7 +85,7 @@ export default function BookingTrackingScreen() {
   const cancel = useMutation({
     mutationFn: () => api.updateBookingStatus(bookingId, "CANCELLED"),
     onSuccess: applyUpdate,
-    onError: (err) => Alert.alert("Annulation impossible", errorMessage(err)),
+    onError: (err) => notify("Annulation impossible", errorMessage(err)),
   });
 
   const review = useMutation({
@@ -129,10 +130,14 @@ export default function BookingTrackingScreen() {
   }
 
   const confirmCancel = () =>
-    Alert.alert("Annuler la réservation ?", "L'empreinte bancaire sera libérée immédiatement.", [
-      { text: "Non", style: "cancel" },
-      { text: "Oui, annuler", style: "destructive", onPress: () => cancel.mutate() },
-    ]);
+    confirmAction({
+      title: "Annuler la réservation ?",
+      message: "L'empreinte bancaire sera libérée immédiatement.",
+      confirmLabel: "Oui, annuler",
+      cancelLabel: "Non",
+      destructive: true,
+      onConfirm: () => cancel.mutate(),
+    });
 
   const options = describeOptions(data.options);
 

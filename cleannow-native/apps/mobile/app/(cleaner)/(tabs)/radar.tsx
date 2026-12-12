@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Switch, Text, Vibration, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, StyleSheet, Switch, Text, Vibration, View } from "react-native";
 import { Power, Radar, Zap } from "lucide-react-native";
 import { haversineKm, roundKm, type AvailableBookingDTO } from "@cleannow/shared";
 import { RequestCard } from "../../../src/components/RequestCard";
@@ -12,6 +12,7 @@ import { useSocketEvent } from "../../../src/hooks/useSocket";
 import { api, queryKeys } from "../../../src/lib/api";
 import { ApiError, errorMessage } from "../../../src/lib/http";
 import { useSession } from "../../../src/store/session";
+import { notify } from "../../../src/lib/dialogs";
 import { colors, radius, shadow, spacing } from "../../../src/theme";
 
 const ACTIVE_STATUSES = ["ACCEPTED", "ON_THE_WAY", "IN_PROGRESS"] as const;
@@ -52,7 +53,7 @@ export default function RadarScreen() {
     },
     onError: (err, next) => {
       setOnline(!next);
-      Alert.alert("Changement de statut impossible", errorMessage(err));
+      notify("Changement de statut impossible", errorMessage(err));
     },
   });
 
@@ -84,7 +85,7 @@ export default function RadarScreen() {
     },
     onError: (err, id) => {
       if (err instanceof ApiError && err.status === 409) updateRequests((list) => list.filter((b) => b.id !== id));
-      Alert.alert("Mission non attribuée", errorMessage(err));
+      notify("Mission non attribuée", errorMessage(err));
     },
     onSettled: () => setAcceptingId(null),
   });

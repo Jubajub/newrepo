@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LogOut } from "lucide-react-native";
 import { useSignOut } from "../hooks/useAuthActions";
 import { useSession } from "../store/session";
+import { confirmAction } from "../lib/dialogs";
 import { colors, spacing } from "../theme";
 import { ConnectionBanner } from "./ConnectionBanner";
 
@@ -22,10 +23,13 @@ export function ScreenHeader({ title, subtitle, left, right, showSignOut = false
   const fullName = useSession((s) => s.user?.fullName);
 
   const confirmSignOut = () => {
-    Alert.alert("Déconnexion", `Se déconnecter du compte ${fullName ?? ""} ?`, [
-      { text: "Annuler", style: "cancel" },
-      { text: "Se déconnecter", style: "destructive", onPress: () => void signOut() },
-    ]);
+    confirmAction({
+      title: "Déconnexion",
+      message: `Se déconnecter du compte ${fullName ?? ""} ?`,
+      confirmLabel: "Se déconnecter",
+      destructive: true,
+      onConfirm: () => void signOut(),
+    });
   };
 
   return (

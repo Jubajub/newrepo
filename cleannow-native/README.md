@@ -28,6 +28,14 @@ cd cleannow-native
 npm run dev:mobile   # expo start → scanner le QR code avec Expo Go
 ```
 
+### Aperçu dans un navigateur (sans téléphone)
+
+```bash
+npm run web --workspace @cleannow/mobile   # http://localhost:8081
+```
+
+Le stockage sécurisé passe par `localStorage` sur web et la carte par une iframe (`LeafletMap.web.tsx`). Le géocodage inverse n'existe pas sur web : l'adresse affichée est alors « Ma position actuelle ». Les captures du parcours complet sont dans `docs/captures/`.
+
 ### Tester sur un vrai smartphone (Expo Go)
 
 1. Le téléphone et l'ordinateur doivent être sur **le même réseau Wi-Fi**.

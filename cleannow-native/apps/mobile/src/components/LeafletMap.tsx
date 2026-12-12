@@ -1,49 +1,12 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { z } from "zod";
 import type { LatLng } from "@cleannow/shared";
 import { colors, radius, spacing } from "../theme";
 import { LEAFLET_HTML } from "./leafletHtml";
+import { parseMapMessage, type LeafletMapHandle, type LeafletMapProps, type MapMarker } from "./mapTypes";
 
-export type MapMarkerKind = "client" | "destination" | "cleaner" | "active" | "me";
-
-export interface MapMarker {
-  id: string;
-  lat: number;
-  lng: number;
-  kind: MapMarkerKind;
-  /** Texte de l'infobulle. */
-  label?: string;
-  /** Initiales affichées dans la pastille (3 caractères max). */
-  initials?: string;
-}
-
-export interface LeafletMapHandle {
-  flyTo: (point: LatLng, zoom?: number) => void;
-}
-
-interface LeafletMapProps {
-  markers: MapMarker[];
-  center?: LatLng;
-  zoom?: number;
-  /** Tracé (pointillés) affiché sur la carte, ex. itinéraire prestataire → client. */
-  route?: LatLng[] | null;
-  /** Active la sélection d'un point par tap. */
-  selectable?: boolean;
-  /** Recadre la carte sur les marqueurs à chaque changement de cette clé. */
-  fitKey?: string;
-  onPress?: (point: LatLng) => void;
-  onMarkerPress?: (markerId: string) => void;
-  style?: StyleProp<ViewStyle>;
-}
-
-const incomingSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("ready") }),
-  z.object({ type: z.literal("press"), lat: z.number(), lng: z.number() }),
-  z.object({ type: z.literal("markerPress"), id: z.string() }),
-  z.object({ type: z.literal("error"), message: z.string() }),
-]);
+export type { LeafletMapHandle, MapMarker, MapMarkerKind } from "./mapTypes";
 
 /**
  * Carte réutilisable sans clé API : Leaflet + OpenStreetMap dans une WebView.
@@ -91,15 +54,8 @@ export const LeafletMap = forwardRef<LeafletMapHandle, LeafletMapProps>(function
   }, [ready, markersJson, routeJson, centerJson, zoom, selectable, fitKey, post]);
 
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(event.nativeEvent.data);
-    } catch {
-      return;
-    }
-    const parsed = incomingSchema.safeParse(raw);
-    if (!parsed.success) return;
-    const msg = parsed.data;
+    const msg = parseMapMessage(event.nativeEvent.data);
+    if (!msg) return;
     switch (msg.type) {
       case "ready":
         setFailed(false);

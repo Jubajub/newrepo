@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Location from "expo-location";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Car, CircleCheck, ChevronDown, Navigation, Phone, Play, Route, X } from "lucide-react-native";
 import {
   BOOKING_STATUS_LABELS,
@@ -26,6 +26,7 @@ import { api, queryKeys } from "../../../src/lib/api";
 import { formatDateTime, formatDistance, initials } from "../../../src/lib/format";
 import { errorMessage } from "../../../src/lib/http";
 import { emitWithAck } from "../../../src/lib/socket";
+import { confirmAction, notify } from "../../../src/lib/dialogs";
 import { colors, radius, spacing } from "../../../src/theme";
 
 const ACTION_LABELS: Partial<Record<BookingStatus, string>> = {
@@ -73,13 +74,13 @@ export default function MissionScreen() {
   const advance = useMutation({
     mutationFn: (status: BookingStatus) => api.updateBookingStatus(bookingId, status),
     onSuccess: applyUpdate,
-    onError: (err) => Alert.alert("Action impossible", errorMessage(err)),
+    onError: (err) => notify("Action impossible", errorMessage(err)),
   });
 
   const simulation = useTripSimulation(
     bookingId,
     (p) => setMyPos(p),
-    () => Alert.alert("Arrivé à destination", "Vous pouvez démarrer le ménage."),
+    () => notify("Arrivé à destination", "Vous pouvez démarrer le ménage."),
   );
 
   // Suivi GPS réel pendant le trajet (si la simulation n'est pas active et que la position est plausible).
@@ -149,7 +150,7 @@ export default function MissionScreen() {
       try {
         applyUpdate(await api.updateBookingStatus(bookingId, "ON_THE_WAY"));
       } catch (err) {
-        Alert.alert("Action impossible", errorMessage(err));
+        notify("Action impossible", errorMessage(err));
         return;
       }
     }
@@ -161,10 +162,12 @@ export default function MissionScreen() {
   const onAdvance = () => {
     if (!next) return;
     if (next === "COMPLETED") {
-      Alert.alert("Terminer la mission ?", "Le paiement du client sera encaissé.", [
-        { text: "Annuler", style: "cancel" },
-        { text: "Terminer", onPress: () => advance.mutate(next) },
-      ]);
+      confirmAction({
+        title: "Terminer la mission ?",
+        message: "Le paiement du client sera encaissé.",
+        confirmLabel: "Terminer",
+        onConfirm: () => advance.mutate(next),
+      });
       return;
     }
     simulation.stop();
@@ -172,17 +175,17 @@ export default function MissionScreen() {
   };
 
   const confirmCancel = () =>
-    Alert.alert("Annuler la mission ?", "Le client sera prévenu et remboursé.", [
-      { text: "Non", style: "cancel" },
-      {
-        text: "Oui, annuler",
-        style: "destructive",
-        onPress: () => {
-          simulation.stop();
-          advance.mutate("CANCELLED");
-        },
+    confirmAction({
+      title: "Annuler la mission ?",
+      message: "Le client sera prévenu et remboursé.",
+      confirmLabel: "Oui, annuler",
+      cancelLabel: "Non",
+      destructive: true,
+      onConfirm: () => {
+        simulation.stop();
+        advance.mutate("CANCELLED");
       },
-    ]);
+    });
 
   const options = describeOptions(data.options);
 
