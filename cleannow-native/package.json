@@ -1,0 +1,21 @@
+{
+  "name": "cleannow-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CleanNow — marketplace de ménage à la demande (API + mobile)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "setup": "npm run setup --workspace @cleannow/api",
+    "dev:api": "npm run dev --workspace @cleannow/api",
+    "dev:mobile": "npm run start --workspace @cleannow/mobile",
+    "smoke": "npm run smoke --workspace @cleannow/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check:quality": "node scripts/check-quality.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
