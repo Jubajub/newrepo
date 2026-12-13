@@ -5,6 +5,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-na
 import { BadgeCheck, ChevronDown, Clock, Phone, Star } from "lucide-react-native";
 import {
   BOOKING_STATUS_LABELS,
+  clientCanCancel,
   describeOptions,
   estimateEtaMinutes,
   formatEuros,
@@ -226,7 +227,7 @@ export default function BookingTrackingScreen() {
           </Card>
         ) : null}
 
-        {data.status === "PENDING" ? (
+        {clientCanCancel(data.status) ? (
           <Button title="Annuler la réservation" variant="danger" onPress={confirmCancel} loading={cancel.isPending} />
         ) : null}
         {data.status === "COMPLETED" && !data.review ? (

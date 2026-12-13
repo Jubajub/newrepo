@@ -23,6 +23,10 @@ const ACTORS_BY_TARGET: Record<BookingStatus, readonly Role[]> = {
 /** Statuts à partir desquels un client peut encore annuler. */
 const CLIENT_CANCELLABLE: readonly BookingStatus[] = ["PENDING", "ACCEPTED"];
 
+export function clientCanCancel(status: BookingStatus): boolean {
+  return CLIENT_CANCELLABLE.includes(status);
+}
+
 export function canTransition(from: BookingStatus, to: BookingStatus): boolean {
   return BOOKING_TRANSITIONS[from].includes(to);
 }
@@ -36,7 +40,7 @@ export function checkTransition(from: BookingStatus, to: BookingStatus, actor: R
   if (!ACTORS_BY_TARGET[to].includes(actor)) {
     return { ok: false, reason: "Vous n'êtes pas autorisé à effectuer cette action." };
   }
-  if (to === "CANCELLED" && actor === "CLIENT" && !CLIENT_CANCELLABLE.includes(from)) {
+  if (to === "CANCELLED" && actor === "CLIENT" && !clientCanCancel(from)) {
     return { ok: false, reason: "La mission a déjà commencé : l'annulation n'est plus possible." };
   }
   return { ok: true };

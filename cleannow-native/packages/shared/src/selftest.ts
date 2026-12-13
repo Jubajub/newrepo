@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   checkTransition,
+  clientCanCancel,
   computePrice,
   createBookingSchema,
   formatEuros,
@@ -28,6 +29,8 @@ assert.deepEqual(checkTransition("ACCEPTED", "ON_THE_WAY", "CLEANER"), { ok: tru
 assert.equal(checkTransition("PENDING", "COMPLETED", "CLEANER").ok, false);
 assert.equal(checkTransition("IN_PROGRESS", "CANCELLED", "CLIENT").ok, false);
 assert.equal(checkTransition("ON_THE_WAY", "IN_PROGRESS", "CLIENT").ok, false);
+assert.equal(clientCanCancel("ACCEPTED"), true);
+assert.equal(clientCanCancel("ON_THE_WAY"), false);
 assert.equal(nextCleanerStatus("IN_PROGRESS"), "COMPLETED");
 
 // Interpolation
