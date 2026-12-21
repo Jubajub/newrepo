@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import bcrypt from "bcryptjs";
+import { hash } from "@node-rs/bcrypt";
 import { PrismaClient } from "@prisma/client";
 import { computePrice, DEMO_PASSWORD, type BookingOptions } from "@cleannow/shared";
 
@@ -56,7 +56,10 @@ const CLEANERS: CleanerSeed[] = [
   },
 ];
 
+const NO_OPTION: BookingOptions = { ironing: false, windows: false, suppliesProvided: false };
+
 interface PastBookingSeed {
+  client?: "camille";
   cleanerEmail: string;
   address: string;
   lat: number;
@@ -129,20 +132,64 @@ const PAST_BOOKINGS: PastBookingSeed[] = [
     ageMs: 3 * DAY,
     status: "CANCELLED",
   },
+  // Semaine de Claire : alimente le graphique des revenus.
+  { cleanerEmail: "claire@demo.fr", client: "camille", address: "3 rue Bonaparte, 06300 Nice", lat: 43.6999, lng: 7.2821, durationHours: 2, options: NO_OPTION, ageMs: 1 * DAY, status: "COMPLETED", review: { rating: 5, comment: "Rapide et discrète, je recommande." } },
+  { cleanerEmail: "claire@demo.fr", client: "camille", address: "18 rue Gioffredo, 06000 Nice", lat: 43.6989, lng: 7.2731, durationHours: 4, options: { ironing: true, windows: true, suppliesProvided: false }, ageMs: 2 * DAY, status: "COMPLETED" },
+  { cleanerEmail: "claire@demo.fr", client: "camille", address: "44 boulevard Victor Hugo, 06000 Nice", lat: 43.6988, lng: 7.2605, durationHours: 1, options: NO_OPTION, ageMs: 3 * DAY, status: "COMPLETED" },
+  { cleanerEmail: "claire@demo.fr", client: "camille", address: "3 rue Bonaparte, 06300 Nice", lat: 43.6999, lng: 7.2821, durationHours: 3, options: NO_OPTION, ageMs: 5 * DAY, status: "COMPLETED", review: { rating: 5, comment: "Toujours aussi bien." } },
 ];
+
+/** Mission hebdomadaire déjà acceptée pour après-demain 10 h : remplit l'agenda sans gêner une commande immédiate. */
+async function seedPlannedMission(clientId: string, cleanerId: string | undefined): Promise<void> {
+  if (!cleanerId) return;
+  const startsAt = new Date();
+  startsAt.setDate(startsAt.getDate() + 2);
+  startsAt.setHours(10, 0, 0, 0);
+  const durationHours = 3;
+  const price = computePrice({ durationHours, options: NO_OPTION, immediate: false, recurrence: "WEEKLY" });
+  await prisma.booking.create({
+    data: {
+      clientId,
+      cleanerId,
+      preferredCleanerId: cleanerId,
+      address: "3 rue Bonaparte, 06300 Nice",
+      lat: 43.6999,
+      lng: 7.2821,
+      scheduledAt: startsAt,
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + durationHours * HOUR),
+      durationHours,
+      optionsJson: JSON.stringify(NO_OPTION),
+      notes: "Code de l'immeuble : 24B7. Le chat ne doit pas sortir.",
+      recurrence: "WEEKLY",
+      totalPrice: price.totalPrice,
+      platformFee: price.platformFee,
+      cleanerPayout: price.cleanerPayout,
+      status: "ACCEPTED",
+      acceptedAt: new Date(),
+      payment: { create: { amount: price.totalPrice, status: "AUTHORIZED", mockIntentId: `pi_mock_${randomUUID().replace(/-/g, "")}` } },
+      events: { create: [{ type: "CREATED", createdAt: new Date(Date.now() - HOUR) }, { type: "ACCEPTED" }] },
+    },
+  });
+}
 
 async function main(): Promise<void> {
   console.log("🌱 Réinitialisation des données de démonstration…");
+  await prisma.favorite.deleteMany();
   await prisma.review.deleteMany();
   await prisma.payment.deleteMany();
   await prisma.booking.deleteMany();
   await prisma.cleanerProfile.deleteMany();
   await prisma.user.deleteMany();
 
-  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+  const passwordHash = await hash(DEMO_PASSWORD, { cost: 10 });
 
   const client = await prisma.user.create({
     data: { email: "client@demo.fr", passwordHash, fullName: "Julien Dupont", phone: "06 98 76 54 32", role: "CLIENT" },
+  });
+
+  const camille = await prisma.user.create({
+    data: { email: "camille@demo.fr", passwordHash, fullName: "Camille Roux", phone: "06 20 30 40 50", role: "CLIENT" },
   });
 
   const cleanerIds = new Map<string, string>();
@@ -177,14 +224,21 @@ async function main(): Promise<void> {
     const createdAt = new Date(now - b.ageMs - b.durationHours * HOUR - DAY);
     const scheduledAt = new Date(now - b.ageMs - b.durationHours * HOUR);
     const finishedAt = new Date(now - b.ageMs);
+    const clientId = b.client === "camille" ? camille.id : client.id;
+    const completed = b.status === "COMPLETED";
     await prisma.booking.create({
       data: {
-        clientId: client.id,
-        cleanerId: b.status === "COMPLETED" ? cleanerId : null,
+        clientId,
+        cleanerId: completed ? cleanerId : null,
         address: b.address,
         lat: b.lat,
         lng: b.lng,
         scheduledAt,
+        startsAt: scheduledAt,
+        endsAt: finishedAt,
+        dispatchedAt: createdAt,
+        acceptedAt: completed ? new Date(createdAt.getTime() + 2 * 60_000) : null,
+        completedAt: completed ? finishedAt : null,
         durationHours: b.durationHours,
         optionsJson: JSON.stringify(b.options),
         totalPrice: price.totalPrice,
@@ -196,32 +250,50 @@ async function main(): Promise<void> {
         payment: {
           create: {
             amount: price.totalPrice,
-            status: b.status === "COMPLETED" ? "CAPTURED" : "REFUNDED",
+            status: completed ? "CAPTURED" : "REFUNDED",
             mockIntentId: `pi_mock_${randomUUID().replace(/-/g, "")}`,
             createdAt,
           },
         },
         review: b.review
-          ? { create: { authorId: client.id, targetId: cleanerId, rating: b.review.rating, comment: b.review.comment, createdAt: finishedAt } }
+          ? { create: { authorId: clientId, targetId: cleanerId, rating: b.review.rating, comment: b.review.comment, createdAt: finishedAt } }
           : undefined,
+        events: {
+          create: completed
+            ? [
+                { type: "CREATED", createdAt },
+                { type: "ACCEPTED", createdAt: new Date(createdAt.getTime() + 2 * 60_000) },
+                { type: "ON_THE_WAY", createdAt: new Date(scheduledAt.getTime() - 15 * 60_000) },
+                { type: "IN_PROGRESS", createdAt: scheduledAt },
+                { type: "COMPLETED", createdAt: finishedAt },
+              ]
+            : [
+                { type: "CREATED", createdAt },
+                { type: "CANCELLED", createdAt: finishedAt },
+              ],
+        },
       },
     });
   }
 
+  await seedPlannedMission(camille.id, cleanerIds.get("claire@demo.fr"));
+  const claireId = cleanerIds.get("claire@demo.fr");
+  if (claireId) await prisma.favorite.create({ data: { clientId: client.id, cleanerId: claireId } });
+
   // Agrégats cohérents avec les données insérées.
   for (const cleanerId of cleanerIds.values()) {
     const [avg, count] = await Promise.all([
-      prisma.review.aggregate({ where: { targetId: cleanerId }, _avg: { rating: true } }),
+      prisma.review.aggregate({ where: { targetId: cleanerId }, _avg: { rating: true }, _count: true }),
       prisma.booking.count({ where: { cleanerId, status: "COMPLETED" } }),
     ]);
     await prisma.cleanerProfile.update({
       where: { userId: cleanerId },
-      data: { ratingAvg: Math.round((avg._avg.rating ?? 0) * 100) / 100, completedJobsCount: count },
+      data: { ratingAvg: Math.round((avg._avg.rating ?? 0) * 100) / 100, ratingCount: avg._count, completedJobsCount: count },
     });
   }
 
   console.log("✔ Seed terminé :");
-  console.log(`   • 1 client : client@demo.fr`);
+  console.log(`   • 2 clients : client@demo.fr, camille@demo.fr`);
   console.log(`   • 3 prestataires à Nice : ${CLEANERS.map((c) => c.email).join(", ")}`);
   console.log(`   • ${PAST_BOOKINGS.length} missions passées, ${PAST_BOOKINGS.filter((b) => b.review).length} avis`);
   console.log(`   • Mot de passe commun : ${DEMO_PASSWORD}`);

@@ -17,8 +17,12 @@ export async function demoLogin(req: Request, res: Response): Promise<void> {
 }
 
 export async function refresh(req: Request, res: Response): Promise<void> {
-  const { refreshToken } = parseWith(refreshSchema, req.body);
-  res.json(await authService.refresh(refreshToken));
+  res.json(await authService.refresh(parseWith(refreshSchema, req.body).refreshToken));
+}
+
+export async function logout(req: Request, res: Response): Promise<void> {
+  await authService.logout(parseWith(refreshSchema, req.body).refreshToken);
+  res.status(204).end();
 }
 
 export async function me(req: Request, res: Response): Promise<void> {

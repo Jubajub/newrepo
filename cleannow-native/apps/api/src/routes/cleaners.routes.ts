@@ -2,11 +2,20 @@ import { Router } from "express";
 import * as ctrl from "../controllers/cleaners.controller";
 import { requireAuth, requireRole } from "../middleware/auth";
 
-/** Routes publiques (côté client) : /api/cleaners */
+/** Côté client : /api/cleaners */
 export const cleanersRoutes = Router();
-cleanersRoutes.get("/nearby", requireAuth, ctrl.nearby);
+cleanersRoutes.use(requireAuth);
+cleanersRoutes.get("/nearby", ctrl.nearby);
+cleanersRoutes.get("/:id", ctrl.publicProfile);
 
-/** Routes de l'espace prestataire : /api/cleaner */
+/** Prestataires favoris du client : /api/favorites */
+export const favoritesRoutes = Router();
+favoritesRoutes.use(requireAuth, requireRole("CLIENT"));
+favoritesRoutes.get("/", ctrl.favorites);
+favoritesRoutes.put("/:id", ctrl.addFavorite);
+favoritesRoutes.delete("/:id", ctrl.removeFavorite);
+
+/** Espace prestataire : /api/cleaner */
 export const cleanerRoutes = Router();
 cleanerRoutes.use(requireAuth, requireRole("CLEANER"));
 cleanerRoutes.patch("/availability", ctrl.availability);

@@ -25,6 +25,23 @@ enum BookingStatus {
   CANCELLED
 }
 
+enum Recurrence {
+  NONE
+  WEEKLY
+  BIWEEKLY
+}
+
+enum BookingEventType {
+  CREATED
+  ACCEPTED
+  RELEASED
+  ON_THE_WAY
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
 enum PaymentStatus {
   AUTHORIZED
   CAPTURED
@@ -32,60 +49,145 @@ enum PaymentStatus {
 }
 
 model User {
-  id            String          @id @default(cuid())
-  email         String          @unique
-  passwordHash  String
-  fullName      String
-  phone         String
-  role          Role            @default(CLIENT)
-  createdAt     DateTime        @default(now())
-  cleanerProfile CleanerProfile?
-  clientBookings  Booking[]     @relation("ClientBookings")
-  cleanerBookings Booking[]     @relation("CleanerBookings")
-  reviewsWritten  Review[]      @relation("ReviewAuthor")
-  reviewsReceived Review[]      @relation("ReviewTarget")
+  id              String           @id @default(cuid())
+  email           String           @unique
+  passwordHash    String
+  fullName        String
+  phone           String
+  role            Role             @default(CLIENT)
+  createdAt       DateTime         @default(now())
+  cleanerProfile  CleanerProfile?
+  clientBookings  Booking[]        @relation("ClientBookings")
+  cleanerBookings Booking[]        @relation("CleanerBookings")
+  reviewsWritten  Review[]         @relation("ReviewAuthor")
+  reviewsReceived Review[]         @relation("ReviewTarget")
+  sessions        Session[]
+  messages        Message[]
+  favorites       Favorite[]       @relation("FavoriteClient")
+  favoritedBy     Favorite[]       @relation("FavoriteCleaner")
+  declines        BookingDecline[]
+}
+
+/// Une session par appareil : révoquer la ligne invalide le refresh token.
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model CleanerProfile {
-  id                 String   @id @default(cuid())
-  userId             String   @unique
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  bio                String   @default("")
-  hourlyRate         Float    @default(25)
-  isAvailable        Boolean  @default(false)
+  id                 String    @id @default(cuid())
+  userId             String    @unique
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bio                String    @default("")
+  hourlyRate         Float     @default(25)
+  isAvailable        Boolean   @default(false)
+  serviceRadiusKm    Int       @default(15)
   currentLat         Float?
   currentLng         Float?
-  ratingAvg          Float    @default(0)
-  completedJobsCount Int      @default(0)
-  verified           Boolean  @default(false)
+  ratingAvg          Float     @default(0)
+  ratingCount        Int       @default(0)
+  completedJobsCount Int       @default(0)
+  verified           Boolean   @default(false)
+  /// Écrit au début de chaque acceptation : sérialise les acceptations simultanées d'un même prestataire.
+  lastAcceptAt       DateTime?
 
   @@index([isAvailable])
 }
 
 model Booking {
-  id            String        @id @default(cuid())
-  clientId      String
-  client        User          @relation("ClientBookings", fields: [clientId], references: [id])
-  cleanerId     String?
-  cleaner       User?         @relation("CleanerBookings", fields: [cleanerId], references: [id])
-  address       String
-  lat           Float
-  lng           Float
-  scheduledAt   DateTime?
-  durationHours Int
-  optionsJson   String        @default("{}")
-  totalPrice    Float
-  platformFee   Float
-  cleanerPayout Float
-  status        BookingStatus @default(PENDING)
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  review        Review?
-  payment       Payment?
+  id                 String           @id @default(cuid())
+  clientId           String
+  client             User             @relation("ClientBookings", fields: [clientId], references: [id])
+  cleanerId          String?
+  cleaner            User?            @relation("CleanerBookings", fields: [cleanerId], references: [id])
+  /// Prestataire sollicité en priorité (favori ou abonnement).
+  preferredCleanerId String?
+  address            String
+  lat                Float
+  lng                Float
+  /// null = intervention immédiate
+  scheduledAt        DateTime?
+  /// Créneau effectif, toujours renseigné : sert aux conflits de planning et aux tris.
+  startsAt           DateTime
+  endsAt             DateTime
+  durationHours      Int
+  optionsJson        String           @default("{}")
+  notes              String           @default("")
+  recurrence         Recurrence       @default(NONE)
+  totalPrice         Float
+  platformFee        Float
+  cleanerPayout      Float
+  status             BookingStatus    @default(PENDING)
+  /// Début de la recherche en cours (création ou désistement) : fixe le rayon et l'exclusivité.
+  dispatchedAt       DateTime         @default(now())
+  /// Début de la relation avec le prestataire actuel : borne la conversation visible.
+  acceptedAt         DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  review             Review?
+  payment            Payment?
+  events             BookingEvent[]
+  messages           Message[]
+  declines           BookingDecline[]
 
-  @@index([status])
-  @@index([clientId])
+  @@index([clientId, startsAt])
+  @@index([cleanerId, status, startsAt])
+  @@index([cleanerId, completedAt])
+  @@index([status, lat, lng])
+}
+
+/// Journal des étapes, affiché dans la chronologie.
+model BookingEvent {
+  id        String           @id @default(cuid())
+  bookingId String
+  booking   Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  type      BookingEventType
+  createdAt DateTime         @default(now())
+
+  @@index([bookingId, createdAt])
+}
+
+/// Demande ignorée par un prestataire, ou mission dont il s'est désisté : elle ne lui est plus proposée.
+model BookingDecline {
+  bookingId String
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  cleanerId String
+  cleaner   User     @relation(fields: [cleanerId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([bookingId, cleanerId])
   @@index([cleanerId])
+}
+
+model Message {
+  id        String    @id @default(cuid())
+  bookingId String
+  booking   Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  senderId  String
+  sender    User      @relation(fields: [senderId], references: [id])
+  body      String
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  @@index([bookingId, createdAt])
+  @@index([bookingId, readAt])
+}
+
+model Favorite {
+  clientId  String
+  client    User     @relation("FavoriteClient", fields: [clientId], references: [id], onDelete: Cascade)
+  cleanerId String
+  cleaner   User     @relation("FavoriteCleaner", fields: [cleanerId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([clientId, cleanerId])
 }
 
 model Review {
@@ -100,7 +202,7 @@ model Review {
   comment   String   @default("")
   createdAt DateTime @default(now())
 
-  @@index([targetId])
+  @@index([targetId, createdAt])
 }
 
 model Payment {

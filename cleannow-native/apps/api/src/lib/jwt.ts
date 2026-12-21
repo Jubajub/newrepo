@@ -1,24 +1,28 @@
 import jwt, { type SignOptions } from "jsonwebtoken";
-import type { AuthTokens, Role } from "@cleannow/shared";
-import { ROLES } from "@cleannow/shared";
+import { ROLES, type AuthTokens, type Role } from "@cleannow/shared";
 import { env } from "../config/env";
 import { unauthorized } from "./errors";
 
 export interface AccessClaims {
   sub: string;
   role: Role;
-  type: "access" | "refresh";
 }
 
-function sign(claims: AccessClaims, secret: string, ttl: string): string {
-  const options: SignOptions = { expiresIn: ttl as SignOptions["expiresIn"] };
-  return jwt.sign({ role: claims.role, type: claims.type }, secret, { ...options, subject: claims.sub });
+export interface RefreshClaims extends AccessClaims {
+  /** Session en base : la supprimer révoque le jeton. */
+  sid: string;
 }
 
-export function issueTokens(userId: string, role: Role): AuthTokens {
+export function issueTokens(userId: string, role: Role, sessionId: string): AuthTokens {
   return {
-    accessToken: sign({ sub: userId, role, type: "access" }, env.JWT_ACCESS_SECRET, env.JWT_ACCESS_TTL),
-    refreshToken: sign({ sub: userId, role, type: "refresh" }, env.JWT_REFRESH_SECRET, env.JWT_REFRESH_TTL),
+    accessToken: jwt.sign({ role, type: "access" }, env.JWT_ACCESS_SECRET, {
+      expiresIn: env.JWT_ACCESS_TTL as SignOptions["expiresIn"],
+      subject: userId,
+    }),
+    refreshToken: jwt.sign({ role, type: "refresh", sid: sessionId }, env.JWT_REFRESH_SECRET, {
+      expiresIn: `${env.REFRESH_TTL_DAYS}d`,
+      subject: userId,
+    }),
   };
 }
 
@@ -26,18 +30,26 @@ function isRole(value: unknown): value is Role {
   return typeof value === "string" && (ROLES as readonly string[]).includes(value);
 }
 
-function verify(token: string, secret: string, expected: AccessClaims["type"]): AccessClaims {
+function verify(token: string, secret: string, expected: "access" | "refresh"): AccessClaims & { sid: unknown } {
+  let payload: string | jwt.JwtPayload;
   try {
-    const payload = jwt.verify(token, secret);
-    if (typeof payload === "string" || typeof payload.sub !== "string" || !isRole(payload.role) || payload.type !== expected) {
-      throw unauthorized("Jeton invalide.");
-    }
-    return { sub: payload.sub, role: payload.role, type: expected };
+    payload = jwt.verify(token, secret);
   } catch (err) {
-    if (err instanceof jwt.TokenExpiredError) throw unauthorized("Session expirée, veuillez vous reconnecter.");
+    throw unauthorized(err instanceof jwt.TokenExpiredError ? "Session expirée, veuillez vous reconnecter." : "Jeton invalide.");
+  }
+  if (typeof payload === "string" || typeof payload.sub !== "string" || !isRole(payload.role) || payload.type !== expected) {
     throw unauthorized("Jeton invalide.");
   }
+  return { sub: payload.sub, role: payload.role, sid: payload.sid as unknown };
 }
 
-export const verifyAccessToken = (token: string) => verify(token, env.JWT_ACCESS_SECRET, "access");
-export const verifyRefreshToken = (token: string) => verify(token, env.JWT_REFRESH_SECRET, "refresh");
+export function verifyAccessToken(token: string): AccessClaims {
+  const { sub, role } = verify(token, env.JWT_ACCESS_SECRET, "access");
+  return { sub, role };
+}
+
+export function verifyRefreshToken(token: string): RefreshClaims {
+  const { sub, role, sid } = verify(token, env.JWT_REFRESH_SECRET, "refresh");
+  if (typeof sid !== "string") throw unauthorized("Jeton invalide.");
+  return { sub, role, sid };
+}

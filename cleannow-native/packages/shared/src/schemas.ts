@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { BOOKING_STATUSES } from "./enums";
+import { SERVICE_RADIUS_CHOICES_KM } from "./dispatch";
+import { BOOKING_STATUSES, RECURRENCES } from "./enums";
 import { PRICING } from "./pricing";
 
 const latitude = z.coerce.number().min(-90, "Latitude invalide").max(90, "Latitude invalide");
@@ -52,6 +53,10 @@ export const availabilitySchema = z.object({
   isAvailable: z.boolean(),
   lat: latitude.optional(),
   lng: longitude.optional(),
+  serviceRadiusKm: z
+    .number()
+    .refine((v) => (SERVICE_RADIUS_CHOICES_KM as readonly number[]).includes(v), { message: "Rayon d'intervention invalide" })
+    .optional(),
 });
 export type AvailabilityInput = z.infer<typeof availabilitySchema>;
 
@@ -84,8 +89,24 @@ export const createBookingSchema = z.object({
       message: "La date planifiée doit être dans le futur",
     }),
   options: bookingOptionsSchema.default({ ironing: false, windows: false, suppliesProvided: false }),
+  recurrence: z.enum(RECURRENCES, { message: "Récurrence invalide" }).default("NONE"),
+  /** Prestataire sollicité en priorité, avant ouverture de la demande aux autres. */
+  preferredCleanerId: z.string().min(1).nullable().default(null),
+  notes: z.string().trim().max(300, "Consignes trop longues (300 caractères max)").default(""),
 });
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;
+
+export const bookingsQuerySchema = z.object({
+  scope: z.enum(["active", "past"], { message: "Filtre invalide" }).default("active"),
+  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type BookingsQuery = z.infer<typeof bookingsQuerySchema>;
+
+export const sendMessageSchema = z.object({
+  body: z.string().trim().min(1, "Le message est vide").max(1000, "Message trop long (1000 caractères max)"),
+});
+export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 
 export const updateStatusSchema = z.object({
   status: z.enum(BOOKING_STATUSES, { message: "Statut invalide" }),

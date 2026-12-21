@@ -3,8 +3,9 @@ import type { BookingStatus, Role } from "./enums";
 /** Transitions autorisées pour une réservation. */
 export const BOOKING_TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
   PENDING: ["ACCEPTED", "CANCELLED"],
-  ACCEPTED: ["ON_THE_WAY", "CANCELLED"],
-  ON_THE_WAY: ["IN_PROGRESS", "CANCELLED"],
+  // Retour à PENDING : le prestataire se désiste, la demande repart automatiquement en recherche.
+  ACCEPTED: ["ON_THE_WAY", "PENDING", "CANCELLED"],
+  ON_THE_WAY: ["IN_PROGRESS", "PENDING", "CANCELLED"],
   IN_PROGRESS: ["COMPLETED", "CANCELLED"],
   COMPLETED: [],
   CANCELLED: [],
@@ -12,7 +13,7 @@ export const BOOKING_TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]
 
 /** Rôles autorisés à déclencher chaque statut cible (hors acceptation, gérée par un endpoint dédié). */
 const ACTORS_BY_TARGET: Record<BookingStatus, readonly Role[]> = {
-  PENDING: [],
+  PENDING: ["CLEANER"],
   ACCEPTED: ["CLEANER"],
   ON_THE_WAY: ["CLEANER"],
   IN_PROGRESS: ["CLEANER"],
@@ -27,6 +28,11 @@ export function clientCanCancel(status: BookingStatus): boolean {
   return CLIENT_CANCELLABLE.includes(status);
 }
 
+/** Statuts à partir desquels un prestataire peut se désister sans annuler la commande du client. */
+export function cleanerCanRelease(status: BookingStatus): boolean {
+  return status === "ACCEPTED" || status === "ON_THE_WAY";
+}
+
 export function canTransition(from: BookingStatus, to: BookingStatus): boolean {
   return BOOKING_TRANSITIONS[from].includes(to);
 }
@@ -39,6 +45,9 @@ export function checkTransition(from: BookingStatus, to: BookingStatus, actor: R
   }
   if (!ACTORS_BY_TARGET[to].includes(actor)) {
     return { ok: false, reason: "Vous n'êtes pas autorisé à effectuer cette action." };
+  }
+  if (to === "CANCELLED" && actor === "CLEANER" && cleanerCanRelease(from)) {
+    return { ok: false, reason: "Utilisez le désistement : la demande du client sera proposée à un autre prestataire." };
   }
   if (to === "CANCELLED" && actor === "CLIENT" && !clientCanCancel(from)) {
     return { ok: false, reason: "La mission a déjà commencé : l'annulation n'est plus possible." };
@@ -67,6 +76,13 @@ export const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = [
   "ON_THE_WAY",
   "IN_PROGRESS",
 ];
+
+/** Statuts pendant lesquels un prestataire est engagé auprès du client. */
+export const ASSIGNED_STATUSES: readonly BookingStatus[] = ["ACCEPTED", "ON_THE_WAY", "IN_PROGRESS"];
+
+export function isAssignedStatus(status: BookingStatus): boolean {
+  return ASSIGNED_STATUSES.includes(status);
+}
 
 export function isActiveStatus(status: BookingStatus): boolean {
   return ACTIVE_BOOKING_STATUSES.includes(status);

@@ -1,3 +1,5 @@
+import type { Recurrence } from "./enums";
+
 export interface BookingOptions {
   ironing: boolean;
   windows: boolean;
@@ -18,6 +20,8 @@ export const PRICING = {
   suppliesFlatCents: 800,
   immediateFeeCents: 500,
   platformFeeRate: 0.2,
+  /** Remise accordée au client sur une réservation récurrente. */
+  recurringDiscountRate: 0.1,
   minDurationHours: 1,
   maxDurationHours: 6,
 } as const;
@@ -44,6 +48,7 @@ export interface PriceInput {
   durationHours: number;
   options: BookingOptions;
   immediate: boolean;
+  recurrence?: Recurrence;
 }
 
 function centsToEuros(cents: number): number {
@@ -71,6 +76,10 @@ export function computePrice(input: PriceInput): PriceBreakdown {
   if (input.immediate) {
     lineCents.push({ label: "Intervention immédiate", cents: PRICING.immediateFeeCents });
   }
+  const subtotal = lineCents.reduce((sum, l) => sum + l.cents, 0);
+  if (input.recurrence && input.recurrence !== "NONE") {
+    lineCents.push({ label: "Remise abonnement −10 %", cents: -Math.round(subtotal * PRICING.recurringDiscountRate) });
+  }
   const totalCents = lineCents.reduce((sum, l) => sum + l.cents, 0);
   const feeCents = Math.round(totalCents * PRICING.platformFeeRate);
   return {
@@ -82,8 +91,9 @@ export function computePrice(input: PriceInput): PriceBreakdown {
 }
 
 export function formatEuros(amount: number): string {
-  const fixed = amount.toFixed(2).replace(".", ",");
-  return `${fixed.replace(/\B(?=(\d{3})+(?!\d))/g, " ")} €`;
+  const [whole = "0", decimals = "00"] = Math.abs(amount).toFixed(2).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+  return `${amount < 0 ? "−" : ""}${grouped},${decimals}\u00a0€`;
 }
 
 export function describeOptions(options: BookingOptions): string[] {

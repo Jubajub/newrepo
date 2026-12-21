@@ -53,3 +53,13 @@ export function isValidLatLng(p: LatLng): boolean {
     p.lng <= 180
   );
 }
+
+/** Adresse sans numéro de rue : ce qu'un prestataire voit avant d'avoir accepté la mission. */
+export function maskAddress(address: string): string {
+  return address.replace(/^\s*\d+\s*(bis|ter|quater|[a-d](?=\s))?\s*,?\s*/i, "") || address;
+}
+
+/** Position floutée à ~100 m près. */
+export function blurLatLng(p: LatLng): LatLng {
+  return { lat: Math.round(p.lat * 1_000) / 1_000, lng: Math.round(p.lng * 1_000) / 1_000 };
+}

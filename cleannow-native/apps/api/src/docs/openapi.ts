@@ -1,13 +1,18 @@
 import { z } from "zod";
 import {
   availabilitySchema,
+  BOOKING_EVENT_TYPES,
   BOOKING_STATUSES,
   createBookingSchema,
   createReviewSchema,
   demoLoginSchema,
   loginSchema,
+  PAYMENT_STATUSES,
+  RECURRENCES,
   refreshSchema,
   registerSchema,
+  ROLES,
+  sendMessageSchema,
   updateStatusSchema,
 } from "@cleannow/shared";
 
@@ -33,83 +38,42 @@ const errors = {
 const secured = [{ bearerAuth: [] }];
 const idParam = { name: "id", in: "path", required: true, schema: { type: "string" } };
 
-const party = {
-  type: "object",
-  properties: {
-    id: { type: "string" },
-    fullName: { type: "string" },
-    phone: { type: "string" },
-    ratingAvg: { type: ["number", "null"] },
-    verified: { type: "boolean" },
-    currentLat: { type: ["number", "null"] },
-    currentLng: { type: ["number", "null"] },
-  },
-};
+type Shape = Record<string, JsonSchema>;
+const str = { type: "string" };
+const num = { type: "number" };
+const int = { type: "integer" };
+const bool = { type: "boolean" };
+const date = { type: "string", format: "date-time" };
+const enumOf = (values: readonly string[]) => ({ type: "string", enum: [...values] });
+const nullable = (schema: JsonSchema) => ({ anyOf: [schema, { type: "null" }] });
+const object = (properties: Shape) => ({ type: "object", properties });
+const arrayOf = (name: string) => ({ type: "array", items: ref(name) });
+const pageOf = (name: string) => object({ items: arrayOf(name), nextCursor: nullable(str) });
+const query = (name: string, schema: JsonSchema, required = false) => ({ name, in: "query", required, schema });
+const noContent = { description: "Fait" };
 
-const cleanerProfile = {
-  type: "object",
-  properties: {
-    id: { type: "string" },
-    userId: { type: "string" },
-    bio: { type: "string" },
-    hourlyRate: { type: "number" },
-    isAvailable: { type: "boolean" },
-    currentLat: { type: ["number", "null"] },
-    currentLng: { type: ["number", "null"] },
-    ratingAvg: { type: "number" },
-    completedJobsCount: { type: "integer" },
-    verified: { type: "boolean" },
-  },
+const card = {
+  userId: str, fullName: str, bio: str, hourlyRate: num, ratingAvg: num, ratingCount: int, completedJobsCount: int, verified: bool,
 };
-
-const booking = {
-  type: "object",
-  properties: {
-    id: { type: "string" },
-    clientId: { type: "string" },
-    cleanerId: { type: ["string", "null"] },
-    address: { type: "string" },
-    lat: { type: "number" },
-    lng: { type: "number" },
-    scheduledAt: { type: ["string", "null"], format: "date-time" },
-    durationHours: { type: "integer" },
-    options: fromZod(createBookingSchema.shape.options),
-    totalPrice: { type: "number" },
-    platformFee: { type: "number" },
-    cleanerPayout: { type: "number" },
-    status: { type: "string", enum: [...BOOKING_STATUSES] },
-    createdAt: { type: "string", format: "date-time" },
-    updatedAt: { type: "string", format: "date-time" },
-    client: party,
-    cleaner: { anyOf: [party, { type: "null" }] },
-    payment: {
-      anyOf: [
-        {
-          type: "object",
-          properties: {
-            id: { type: "string" },
-            amount: { type: "number" },
-            status: { type: "string", enum: ["AUTHORIZED", "CAPTURED", "REFUNDED"] },
-            mockIntentId: { type: "string" },
-          },
-        },
-        { type: "null" },
-      ],
-    },
-    review: { anyOf: [ref("Review"), { type: "null" }] },
-  },
+const bookingCore = {
+  id: str, address: str, lat: num, lng: num, scheduledAt: nullable(date), startsAt: date, durationHours: int,
+  options: fromZod(createBookingSchema.shape.options), recurrence: enumOf(RECURRENCES), cleanerPayout: num, createdAt: date,
 };
+const party = object({
+  id: str, fullName: str, phone: str, ratingAvg: nullable(num), verified: bool, currentLat: nullable(num), currentLng: nullable(num),
+});
 
 export const openApiDocument = {
   openapi: "3.1.0",
   info: {
     title: "CleanNow API",
-    version: "1.0.0",
+    version: "2.0.0",
     description:
       "API de la marketplace de ménage à la demande CleanNow. Authentifiez-vous via `/api/auth/demo-login` puis cliquez sur **Authorize** avec l'accessToken.\n\n" +
       "**Temps réel (Socket.io)** — connexion avec `auth: { token }`. Rooms : `available_cleaners`, `user:<id>`, `booking:<id>`. " +
-      "Serveur → mobile : `booking:new_request`, `booking:accepted`, `booking:status_changed`, `booking:taken`, `cleaner:location_updated`. " +
-      "Mobile → serveur : `booking:join`, `booking:leave`, `cleaner:update_location`.",
+      "Serveur → mobile : `booking:new_request`, `booking:accepted`, `booking:status_changed`, `booking:taken`, `cleaner:location_updated`, `message:new`, `message:read`, `message:typing`. " +
+      "Mobile → serveur : `booking:join`, `booking:leave`, `cleaner:update_location`, `message:typing`.\n\n" +
+      "**Attribution** — une demande part au prestataire préféré s'il y en a un, puis par vagues de 5, 10 et 25 km. Avant l'acceptation, les prestataires ne reçoivent qu'une version anonymisée.",
   },
   servers: [{ url: "/" }],
   components: {
@@ -136,64 +100,39 @@ export const openApiDocument = {
       CreateBookingInput: fromZod(createBookingSchema),
       UpdateStatusInput: fromZod(updateStatusSchema),
       CreateReviewInput: fromZod(createReviewSchema),
-      CleanerProfile: cleanerProfile,
-      User: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          email: { type: "string" },
-          fullName: { type: "string" },
-          phone: { type: "string" },
-          role: { type: "string", enum: ["CLIENT", "CLEANER", "ADMIN"] },
-          createdAt: { type: "string", format: "date-time" },
-          cleanerProfile: { anyOf: [ref("CleanerProfile"), { type: "null" }] },
-        },
-      },
-      AuthResponse: {
-        type: "object",
-        properties: { accessToken: { type: "string" }, refreshToken: { type: "string" }, user: ref("User") },
-      },
-      NearbyCleaner: {
-        type: "object",
-        properties: {
-          userId: { type: "string" },
-          fullName: { type: "string" },
-          bio: { type: "string" },
-          hourlyRate: { type: "number" },
-          ratingAvg: { type: "number" },
-          completedJobsCount: { type: "integer" },
-          verified: { type: "boolean" },
-          lat: { type: "number" },
-          lng: { type: "number" },
-          distanceKm: { type: "number" },
-        },
-      },
-      Booking: booking,
-      AvailableBooking: { allOf: [ref("Booking"), { type: "object", properties: { distanceKm: { type: ["number", "null"] } } }] },
-      Review: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          bookingId: { type: "string" },
-          authorId: { type: "string" },
-          authorName: { type: "string" },
-          targetId: { type: "string" },
-          rating: { type: "integer", minimum: 1, maximum: 5 },
-          comment: { type: "string" },
-          createdAt: { type: "string", format: "date-time" },
-        },
-      },
-      CleanerStats: {
-        type: "object",
-        properties: {
-          todayEarnings: { type: "number" },
-          totalEarnings: { type: "number" },
-          ratingAvg: { type: "number" },
-          completedJobsCount: { type: "integer" },
-          history: { type: "array", items: ref("Booking") },
-          recentReviews: { type: "array", items: ref("Review") },
-        },
-      },
+      SendMessageInput: fromZod(sendMessageSchema),
+      CleanerProfile: object({
+        id: str, userId: str, bio: str, hourlyRate: num, isAvailable: bool, serviceRadiusKm: int, currentLat: nullable(num),
+        currentLng: nullable(num), ratingAvg: num, ratingCount: int, completedJobsCount: int, verified: bool,
+      }),
+      User: object({
+        id: str, email: str, fullName: str, phone: str, role: enumOf(ROLES), createdAt: date, cleanerProfile: nullable(ref("CleanerProfile")),
+      }),
+      AuthResponse: object({ accessToken: str, refreshToken: str, user: ref("User") }),
+      NearbyCleaner: object({ ...card, lat: num, lng: num, distanceKm: num }),
+      CleanerCard: object({ ...card, isAvailable: bool }),
+      CleanerPublic: object({ ...card, isAvailable: bool, isFavorite: bool, reviews: arrayOf("Review") }),
+      BookingSummary: object({
+        ...bookingCore, clientId: str, cleanerId: nullable(str), clientName: str, cleanerName: nullable(str), totalPrice: num,
+        status: enumOf(BOOKING_STATUSES), rating: nullable(int), unreadMessages: int,
+      }),
+      Booking: object({
+        ...bookingCore, clientId: str, cleanerId: nullable(str), preferredCleanerId: nullable(str), dispatchedAt: date, notes: str,
+        totalPrice: num, platformFee: num, status: enumOf(BOOKING_STATUSES), updatedAt: date, client: party, cleaner: nullable(party),
+        payment: nullable(object({ id: str, amount: num, status: enumOf(PAYMENT_STATUSES), mockIntentId: str, createdAt: date })),
+        review: nullable(ref("Review")),
+        timeline: { type: "array", items: object({ id: str, type: enumOf(BOOKING_EVENT_TYPES), at: date }) },
+      }),
+      AvailableBooking: object({ ...bookingCore, clientFirstName: str, distanceKm: num, exclusiveUntil: nullable(date) }),
+      Message: object({ id: str, bookingId: str, senderId: str, body: str, createdAt: date, readAt: nullable(date) }),
+      Review: object({
+        id: str, bookingId: str, authorId: str, authorName: str, targetId: str, rating: { type: "integer", minimum: 1, maximum: 5 },
+        comment: str, createdAt: date,
+      }),
+      CleanerStats: object({
+        todayEarnings: num, totalEarnings: num, upcomingEarnings: num, ratingAvg: num, ratingCount: int, completedJobsCount: int,
+        week: { type: "array", items: object({ date: str, amount: num, missions: int }) }, recentReviews: arrayOf("Review"),
+      }),
     },
   },
   paths: {
@@ -218,6 +157,9 @@ export const openApiDocument = {
     "/api/auth/refresh": {
       post: { tags: ["Auth"], summary: "Renouveler les jetons", requestBody: body("RefreshInput"), responses: { "200": ok("Nouveaux jetons", ref("AuthResponse")), ...errors } },
     },
+    "/api/auth/logout": {
+      post: { tags: ["Auth"], summary: "Révoquer la session", requestBody: body("RefreshInput"), responses: { "204": noContent, ...errors } },
+    },
     "/api/auth/me": {
       get: { tags: ["Auth"], summary: "Profil courant", security: secured, responses: { "200": ok("Utilisateur", ref("User")), ...errors } },
     },
@@ -234,13 +176,23 @@ export const openApiDocument = {
         responses: { "200": ok("Liste triée par distance", { type: "array", items: ref("NearbyCleaner") }), ...errors },
       },
     },
+    "/api/cleaners/{id}": {
+      get: { tags: ["Prestataires"], summary: "Fiche publique et derniers avis", security: secured, parameters: [idParam], responses: { "200": ok("Fiche", ref("CleanerPublic")), ...errors } },
+    },
+    "/api/favorites": {
+      get: { tags: ["Prestataires"], summary: "Prestataires favoris", security: secured, responses: { "200": ok("Favoris", arrayOf("CleanerCard")), ...errors } },
+    },
+    "/api/favorites/{id}": {
+      put: { tags: ["Prestataires"], summary: "Ajouter aux favoris", security: secured, parameters: [idParam], responses: { "204": noContent, ...errors } },
+      delete: { tags: ["Prestataires"], summary: "Retirer des favoris", security: secured, parameters: [idParam], responses: { "204": noContent, ...errors } },
+    },
     "/api/cleaner/availability": {
-      patch: { tags: ["Espace prestataire"], summary: "Passer en ligne / hors ligne (+ position GPS)", security: secured, requestBody: body("AvailabilityInput"), responses: { "200": ok("Profil mis à jour", ref("CleanerProfile")), ...errors } },
+      patch: { tags: ["Espace prestataire"], summary: "Passer en ligne / hors ligne (+ position GPS, rayon d'intervention)", security: secured, requestBody: body("AvailabilityInput"), responses: { "200": ok("Profil mis à jour", ref("CleanerProfile")), ...errors } },
     },
     "/api/cleaner/available-bookings": {
       get: {
         tags: ["Espace prestataire"],
-        summary: "Missions PENDING triées par distance",
+        summary: "Demandes accessibles maintenant : rayon, vague, planning et exclusivité pris en compte",
         security: secured,
         parameters: [
           { name: "lat", in: "query", required: false, schema: { type: "number" } },
@@ -250,17 +202,40 @@ export const openApiDocument = {
       },
     },
     "/api/cleaner/stats": {
-      get: { tags: ["Espace prestataire"], summary: "Gains, note moyenne et historique", security: secured, responses: { "200": ok("Statistiques", ref("CleanerStats")), ...errors } },
+      get: { tags: ["Espace prestataire"], summary: "Gains (jour, 7 jours, total, à venir), note et avis", security: secured, responses: { "200": ok("Statistiques", ref("CleanerStats")), ...errors } },
     },
     "/api/bookings": {
       post: { tags: ["Réservations"], summary: "Créer une réservation (prix calculé côté serveur, paiement AUTHORIZED)", security: secured, requestBody: body("CreateBookingInput"), responses: { "201": ok("Réservation créée", ref("Booking")), ...errors } },
-      get: { tags: ["Réservations"], summary: "Historique filtré selon le rôle", security: secured, responses: { "200": ok("Réservations", { type: "array", items: ref("Booking") }), ...errors } },
+      get: {
+        tags: ["Réservations"],
+        summary: "Réservations en cours ou passées, paginées",
+        security: secured,
+        parameters: [
+          query("scope", { ...enumOf(["active", "past"]), default: "active" }),
+          query("cursor", str),
+          query("limit", { type: "integer", default: 20, maximum: 50 }),
+        ],
+        responses: { "200": ok("Page de réservations", pageOf("BookingSummary")), ...errors },
+      },
     },
     "/api/bookings/{id}": {
       get: { tags: ["Réservations"], summary: "Détail d'une réservation", security: secured, parameters: [idParam], responses: { "200": ok("Réservation", ref("Booking")), ...errors } },
     },
     "/api/bookings/{id}/accept": {
       post: { tags: ["Réservations"], summary: "Accepter une mission (atomique, anti double-acceptation)", security: secured, parameters: [idParam], responses: { "200": ok("Mission acceptée", ref("Booking")), ...errors } },
+    },
+    "/api/bookings/{id}/decline": {
+      post: { tags: ["Réservations"], summary: "Ignorer une demande", security: secured, parameters: [idParam], responses: { "204": noContent, ...errors } },
+    },
+    "/api/bookings/{id}/release": {
+      post: { tags: ["Réservations"], summary: "Se désister : la demande repart en recherche", security: secured, parameters: [idParam], responses: { "204": noContent, ...errors } },
+    },
+    "/api/bookings/{id}/messages": {
+      get: { tags: ["Messagerie"], summary: "Conversation de la mission", security: secured, parameters: [idParam], responses: { "200": ok("Messages", arrayOf("Message")), ...errors } },
+      post: { tags: ["Messagerie"], summary: "Envoyer un message", security: secured, parameters: [idParam], requestBody: body("SendMessageInput"), responses: { "201": ok("Message envoyé", ref("Message")), ...errors } },
+    },
+    "/api/bookings/{id}/messages/read": {
+      post: { tags: ["Messagerie"], summary: "Marquer la conversation comme lue", security: secured, parameters: [idParam], responses: { "204": noContent, ...errors } },
     },
     "/api/bookings/{id}/status": {
       patch: {
