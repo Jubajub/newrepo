@@ -1,275 +1,203 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { BadgeCheck, ChevronDown, Clock, Phone, Star } from "lucide-react-native";
+import { useState } from "react";
+import { ScrollView, View } from "react-native";
 import {
-  BOOKING_STATUS_LABELS,
   clientCanCancel,
+  computePrice,
   describeOptions,
+  dispatchRadiusKm,
   estimateEtaMinutes,
+  exclusiveUntil,
   formatEuros,
   haversineKm,
+  isAssignedStatus,
   PAYMENT_STATUS_LABELS,
+  RECURRENCE_LABELS,
   type BookingDTO,
   type LatLng,
 } from "@cleannow/shared";
-import { LeafletMap, type MapMarker } from "../../../src/components/LeafletMap";
-import { ProgressSteps } from "../../../src/components/ProgressSteps";
-import { ReviewModal } from "../../../src/components/ReviewModal";
-import { ScreenHeader } from "../../../src/components/ScreenHeader";
-import { StarRating } from "../../../src/components/StarRating";
-import { StatusBadge } from "../../../src/components/StatusBadge";
-import { Button, Card, ErrorState, InlineNotice, LoadingState } from "../../../src/components/ui";
-import { useBookingRoom, useSocketEvent } from "../../../src/hooks/useSocket";
-import { api, queryKeys } from "../../../src/lib/api";
-import { formatDateTime, formatDistance, formatTime, initials } from "../../../src/lib/format";
-import { errorMessage } from "../../../src/lib/http";
-import { confirmAction, notify } from "../../../src/lib/dialogs";
-import { colors, radius, spacing } from "../../../src/theme";
+import { PersonCard } from "../../../src/components/booking/PersonCard";
+import { InfoLine, PriceLines } from "../../../src/components/booking/PriceLines";
+import { ReviewSheet } from "../../../src/components/booking/ReviewSheet";
+import { Timeline } from "../../../src/components/booking/Timeline";
+import { MapView, type MapMarker } from "../../../src/components/map/MapView";
+import { Button, Failure, Header, Rating, Screen, Skeleton, Txt } from "../../../src/components/ui";
+import { useActiveBookings, useBooking, useSetStatus } from "../../../src/hooks/queries";
+import { useNow } from "../../../src/hooks/useNow";
+import { useBookingRoom } from "../../../src/hooks/useRealtime";
+import { firstName, formatDateTime, formatDay, formatDistance, formatTime, initials } from "../../../src/lib/format";
+import { confirmAction } from "../../../src/store/feedback";
+import { useLive } from "../../../src/store/live";
+import { makeStyles, space } from "../../../src/theme";
 
-const STATUS_MESSAGES: Record<BookingDTO["status"], string> = {
-  PENDING: "Nous recherchons un prestataire disponible près de chez vous…",
-  ACCEPTED: "Votre prestataire a accepté la mission et se prépare.",
-  ON_THE_WAY: "Votre prestataire est en route !",
-  IN_PROGRESS: "Le ménage est en cours.",
-  COMPLETED: "Mission terminée. Merci d'avoir choisi CleanNow !",
-  CANCELLED: "Cette réservation a été annulée.",
-};
+interface Situation {
+  title: string;
+  detail: string;
+  /** Rayon de recherche en cours, dessiné sur la carte. */
+  radiusKm: number | null;
+}
 
-export default function BookingTrackingScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const bookingId = typeof id === "string" ? id : "";
-  const queryClient = useQueryClient();
-  const [cleanerPos, setCleanerPos] = useState<LatLng | null>(null);
-  const [lastPing, setLastPing] = useState<string | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
-  const [reviewDismissed, setReviewDismissed] = useState(false);
-
-  const booking = useQuery({
-    queryKey: queryKeys.booking(bookingId),
-    queryFn: () => api.booking(bookingId),
-    enabled: bookingId.length > 0,
-    // Filet de sécurité si un événement temps réel est manqué pendant une coupure.
-    refetchInterval: 30_000,
-  });
-
-  useBookingRoom(bookingId);
-
-  const applyUpdate = (updated: BookingDTO) => {
-    if (updated.id !== bookingId) return;
-    queryClient.setQueryData(queryKeys.booking(bookingId), updated);
-    void queryClient.invalidateQueries({ queryKey: queryKeys.bookings });
-  };
-  useSocketEvent("booking:accepted", applyUpdate);
-  useSocketEvent("booking:status_changed", applyUpdate);
-  useSocketEvent("cleaner:location_updated", (payload) => {
-    if (payload.bookingId !== bookingId) return;
-    setCleanerPos({ lat: payload.lat, lng: payload.lng });
-    setLastPing(payload.at);
-  });
-
-  const data = booking.data;
-
-  // Position initiale connue du prestataire (avant le premier événement temps réel).
-  useEffect(() => {
-    if (!cleanerPos && data?.cleaner?.currentLat != null && data.cleaner.currentLng != null) {
-      setCleanerPos({ lat: data.cleaner.currentLat, lng: data.cleaner.currentLng });
-    }
-  }, [data, cleanerPos]);
-
-  // Ouverture automatique de la notation dès que la mission est terminée.
-  useEffect(() => {
-    if (data?.status === "COMPLETED" && !data.review && !reviewDismissed) setReviewOpen(true);
-  }, [data?.status, data?.review, reviewDismissed]);
-
-  const cancel = useMutation({
-    mutationFn: () => api.updateBookingStatus(bookingId, "CANCELLED"),
-    onSuccess: applyUpdate,
-    onError: (err) => notify("Annulation impossible", errorMessage(err)),
-  });
-
-  const review = useMutation({
-    mutationFn: api.createReview,
-    onSuccess: async () => {
-      setReviewOpen(false);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.booking(bookingId) });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.bookings });
-    },
-  });
-
-  const back = (
-    <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace("/history"))} hitSlop={10} accessibilityRole="button" accessibilityLabel="Retour">
-      <ChevronDown size={24} color={colors.text} style={{ transform: [{ rotate: "90deg" }] }} />
-    </Pressable>
-  );
-
-  if (booking.isLoading) {
-    return (
-      <View style={styles.root}>
-        <ScreenHeader title="Suivi en direct" left={back} />
-        <LoadingState message="Chargement de la réservation…" />
-      </View>
-    );
+function searching(b: BookingDTO, now: number): Situation {
+  const dispatchedAt = new Date(b.dispatchedAt).getTime();
+  const reserved = exclusiveUntil({ preferredCleanerId: b.preferredCleanerId, dispatchedAt, immediate: b.scheduledAt === null });
+  if (reserved !== null && now < reserved) {
+    return {
+      title: "En attente du prestataire choisi",
+      detail: `Sans réponse à ${formatTime(reserved)}, votre demande sera proposée aux autres.`,
+      radiusKm: null,
+    };
   }
-  if (booking.isError || !data) {
-    return (
-      <View style={styles.root}>
-        <ScreenHeader title="Suivi en direct" left={back} />
-        <ErrorState message={booking.error ? errorMessage(booking.error) : "Réservation introuvable."} onRetry={() => void booking.refetch()} />
-      </View>
-    );
+  const radiusKm = dispatchRadiusKm(now - (reserved ?? dispatchedAt));
+  return { title: "Recherche d'un prestataire", detail: `Demande envoyée dans un rayon de ${radiusKm} km.`, radiusKm };
+}
+
+function situation(b: BookingDTO, position: LatLng | null, now: number): Situation {
+  const name = b.cleaner ? firstName(b.cleaner.fullName) : "Votre prestataire";
+  const distance = position ? haversineKm(position, b) : null;
+  const text = (title: string, detail: string): Situation => ({ title, detail, radiusKm: null });
+  switch (b.status) {
+    case "PENDING":
+      return searching(b, now);
+    case "ACCEPTED":
+      return b.scheduledAt
+        ? text(`${name} viendra ${formatDay(b.startsAt).toLowerCase()}`, `Rendez-vous à ${formatTime(b.startsAt)} pour ${b.durationHours} h.`)
+        : text(`${name} se prépare`, "Vous serez prévenu dès son départ.");
+    case "ON_THE_WAY":
+      return distance === null
+        ? text(`${name} est en route`, "Position en attente.")
+        : text(`Arrivée dans ${estimateEtaMinutes(distance)} min`, `${name} est à ${formatDistance(distance)}.`);
+    case "IN_PROGRESS":
+      return text("Ménage en cours", `${name} s'occupe de tout.`);
+    case "COMPLETED":
+      return text("Ménage terminé", `Merci d'avoir fait appel à ${name}.`);
+    case "CANCELLED":
+      return b.timeline.at(-1)?.type === "EXPIRED"
+        ? text("Aucun prestataire disponible", "Votre demande a expiré, vous n'êtes pas débité.")
+        : text("Réservation annulée", "Vous n'êtes pas débité.");
   }
+}
 
-  const destination = { lat: data.lat, lng: data.lng };
-  const showCleaner = cleanerPos !== null && ["ACCEPTED", "ON_THE_WAY", "IN_PROGRESS"].includes(data.status);
-  const distance = showCleaner && cleanerPos ? haversineKm(cleanerPos, destination) : null;
+/** Seule partie de l'écran redessinée à chaque position GPS reçue. */
+function LiveTracking({ booking: b }: { booking: BookingDTO }) {
+  const styles = useStyles();
+  const live = useLive((s) => s.positions[b.id]);
+  const now = useNow(b.status === "PENDING");
+  const { cleaner } = b;
+  const start = cleaner?.currentLat != null && cleaner.currentLng != null ? { lat: cleaner.currentLat, lng: cleaner.currentLng } : null;
+  const position = live ?? start;
+  const { title, detail, radiusKm } = situation(b, position, now);
 
-  const markers: MapMarker[] = [{ id: "home", lat: data.lat, lng: data.lng, kind: "client", label: "Votre adresse" }];
-  if (showCleaner && cleanerPos && data.cleaner) {
-    markers.push({ id: "cleaner", lat: cleanerPos.lat, lng: cleanerPos.lng, kind: "active", initials: initials(data.cleaner.fullName), label: data.cleaner.fullName });
-  }
-
-  const confirmCancel = () =>
-    confirmAction({
-      title: "Annuler la réservation ?",
-      message: "L'empreinte bancaire sera libérée immédiatement.",
-      confirmLabel: "Oui, annuler",
-      cancelLabel: "Non",
-      destructive: true,
-      onConfirm: () => cancel.mutate(),
-    });
-
-  const options = describeOptions(data.options);
+  const home = { lat: b.lat, lng: b.lng };
+  const following = start !== null && isAssignedStatus(b.status);
+  const markers: MapMarker[] = [{ id: "home", ...home, kind: "home", label: b.address }];
+  if (following && cleaner) markers.push({ id: "cleaner", ...start, kind: "live", text: initials(cleaner.fullName), label: cleaner.fullName });
 
   return (
-    <View style={styles.root}>
-      <ScreenHeader title="Suivi en direct" subtitle={BOOKING_STATUS_LABELS[data.status]} left={back} />
-      <View style={styles.map}>
-        <LeafletMap markers={markers} route={showCleaner && cleanerPos ? [cleanerPos, destination] : null} fitKey={`${data.status}-${showCleaner ? "c" : "n"}`} />
+    <>
+      <MapView
+        style={styles.map}
+        markers={markers}
+        live={following && live ? { id: "cleaner", point: { lat: live.lat, lng: live.lng } } : undefined}
+        route={following && b.status === "ON_THE_WAY" ? [start, home] : null}
+        circle={radiusKm !== null ? { center: home, radiusKm } : null}
+        fitKey={`${b.status}-${radiusKm ?? "suivi"}-${following}`}
+      />
+      <View style={styles.headline} accessibilityLiveRegion="polite">
+        <Txt variant="title">{title}</Txt>
+        <Txt color="muted">{detail}</Txt>
       </View>
-      <ScrollView style={styles.panel} contentContainerStyle={styles.panelContent}>
-        <ProgressSteps status={data.status} />
-        <Text style={styles.statusMessage}>{STATUS_MESSAGES[data.status]}</Text>
-
-        {data.status === "ON_THE_WAY" && distance !== null ? (
-          <InlineNotice
-            tone="info"
-            message={`À ${formatDistance(Math.round(distance * 10) / 10)} · arrivée estimée dans ~${estimateEtaMinutes(distance)} min${lastPing ? ` (position reçue à ${formatTime(lastPing)})` : ""}`}
-          />
-        ) : null}
-
-        {data.cleaner ? (
-          <Card style={styles.cleanerCard}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initials(data.cleaner.fullName)}</Text>
-            </View>
-            <View style={styles.flex}>
-              <View style={styles.nameRow}>
-                <Text style={styles.name}>{data.cleaner.fullName}</Text>
-                {data.cleaner.verified ? <BadgeCheck size={16} color={colors.primary} /> : null}
-              </View>
-              <View style={styles.nameRow}>
-                <Star size={14} color={colors.accent} fill={colors.accent} />
-                <Text style={styles.muted}>{data.cleaner.ratingAvg !== null ? data.cleaner.ratingAvg.toFixed(1) : "Nouveau"}</Text>
-              </View>
-            </View>
-            <Pressable
-              onPress={() => void Linking.openURL(`tel:${data.cleaner?.phone.replace(/\s/g, "") ?? ""}`)}
-              style={styles.callBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Appeler le prestataire"
-            >
-              <Phone size={20} color={colors.white} />
-            </Pressable>
-          </Card>
-        ) : null}
-
-        <Card style={styles.details}>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Statut</Text>
-            <StatusBadge status={data.status} />
-          </View>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Adresse</Text>
-            <Text style={styles.detailValue}>{data.address}</Text>
-          </View>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Quand</Text>
-            <View style={styles.nameRow}>
-              <Clock size={14} color={colors.textMuted} />
-              <Text style={styles.detailValue}>{data.scheduledAt ? formatDateTime(data.scheduledAt) : "Dès que possible"} · {data.durationHours} h</Text>
-            </View>
-          </View>
-          {options.length > 0 ? (
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Options</Text>
-              <Text style={styles.detailValue}>{options.join(", ")}</Text>
-            </View>
-          ) : null}
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Total</Text>
-            <Text style={styles.total}>{formatEuros(data.totalPrice)}</Text>
-          </View>
-          {data.payment ? (
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Paiement</Text>
-              <Text style={styles.detailValue}>{PAYMENT_STATUS_LABELS[data.payment.status]} (simulé)</Text>
-            </View>
-          ) : null}
-        </Card>
-
-        {data.review ? (
-          <Card style={styles.details}>
-            <Text style={styles.detailLabel}>Votre avis</Text>
-            <StarRating value={data.review.rating} size={22} />
-            {data.review.comment ? <Text style={styles.detailValue}>« {data.review.comment} »</Text> : null}
-          </Card>
-        ) : null}
-
-        {clientCanCancel(data.status) ? (
-          <Button title="Annuler la réservation" variant="danger" onPress={confirmCancel} loading={cancel.isPending} />
-        ) : null}
-        {data.status === "COMPLETED" && !data.review ? (
-          <Button title="Noter la prestation" onPress={() => setReviewOpen(true)} icon={<Star size={18} color={colors.white} />} />
-        ) : null}
-      </ScrollView>
-
-      {data.status === "COMPLETED" && !data.review ? (
-        <ReviewModal
-          visible={reviewOpen}
-          bookingId={data.id}
-          cleanerName={data.cleaner?.fullName ?? "votre prestataire"}
-          submitting={review.isPending}
-          error={review.error ? errorMessage(review.error) : null}
-          onSubmit={(input) => review.mutate(input)}
-          onClose={() => {
-            setReviewOpen(false);
-            setReviewDismissed(true);
-          }}
-        />
-      ) : null}
-    </View>
+    </>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background },
-  flex: { flex: 1 },
-  map: { height: "38%" },
-  panel: { flex: 1 },
-  panelContent: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
-  statusMessage: { fontSize: 15, fontWeight: "600", color: colors.text, textAlign: "center" },
-  cleanerCard: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
-  avatarText: { color: colors.white, fontWeight: "800", fontSize: 16 },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  name: { fontSize: 16, fontWeight: "700", color: colors.text },
-  muted: { color: colors.textMuted, fontSize: 13 },
-  callBtn: { backgroundColor: colors.primary, padding: 12, borderRadius: radius.pill },
-  details: { gap: spacing.md },
-  detailRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.md },
-  detailLabel: { color: colors.textMuted, fontSize: 13, fontWeight: "600" },
-  detailValue: { color: colors.text, fontSize: 14, flexShrink: 1, textAlign: "right" },
-  total: { color: colors.text, fontSize: 17, fontWeight: "800" },
-});
+export default function BookingScreen() {
+  const styles = useStyles();
+  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const query = useBooking(id);
+  const unread = useActiveBookings().data?.find((b) => b.id === id)?.unreadMessages ?? 0;
+  const setStatus = useSetStatus(id);
+  const [reviewClosed, setReviewClosed] = useState(false);
+  const booking = query.data;
+  useBookingRoom(id, booking?.status);
+
+  if (!booking) {
+    return (
+      <Screen>
+        <Header title="Réservation" backTo="/bookings" />
+        <View style={styles.body}>
+          {query.isError ? <Failure error={query.error} onRetry={() => void query.refetch()} /> : <Skeleton rows={4} height={130} />}
+        </View>
+      </Screen>
+    );
+  }
+
+  const { cleaner, status, payment, review, options, recurrence, scheduledAt } = booking;
+  const extras = describeOptions(options);
+  const price = computePrice({ durationHours: booking.durationHours, options, immediate: scheduledAt === null, recurrence });
+  const toReview = status === "COMPLETED" && review === null && cleaner !== null;
+
+  const cancel = async () => {
+    const ok = await confirmAction({
+      title: "Annuler la réservation ?",
+      message: "Le montant réservé sur votre carte sera libéré immédiatement.",
+      confirmLabel: "Oui, annuler",
+      cancelLabel: "Garder ma réservation",
+      destructive: true,
+    });
+    if (ok) setStatus.mutate("CANCELLED");
+  };
+
+  return (
+    <Screen>
+      <Header title="Votre ménage" subtitle={booking.address} backTo="/bookings" />
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <LiveTracking booking={booking} />
+        <View style={styles.body}>
+          {cleaner ? (
+            <PersonCard person={cleaner} bookingId={id} reachable={isAssignedStatus(status)} unread={unread} onPress={() => router.push(`/cleaner/${cleaner.id}`)} />
+          ) : null}
+          {review ? (
+            <View style={styles.review}>
+              <Txt variant="strong">Votre avis</Txt>
+              <Rating average={review.rating} />
+              {review.comment ? <Txt color="muted" style={styles.comment}>{review.comment}</Txt> : null}
+            </View>
+          ) : null}
+          {toReview && reviewClosed ? <Button title={`Noter ${firstName(cleaner.fullName)}`} variant="sun" onPress={() => setReviewClosed(false)} /> : null}
+
+          <View style={styles.group}>
+            <Txt variant="heading">Étapes</Txt>
+            <Timeline events={booking.timeline} />
+          </View>
+
+          <View style={styles.group}>
+            <Txt variant="heading">Détails</Txt>
+            <InfoLine label="Quand" value={scheduledAt ? formatDateTime(scheduledAt) : "Dès que possible"} />
+            {recurrence !== "NONE" ? <InfoLine label="Fréquence" value={RECURRENCE_LABELS[recurrence]} /> : null}
+            {extras.length > 0 ? <InfoLine label="En plus" value={extras.join(", ")} /> : null}
+            {booking.notes ? <InfoLine label="Consignes" value={booking.notes} /> : null}
+          </View>
+
+          <View style={styles.group}>
+            <Txt variant="heading">Paiement</Txt>
+            <PriceLines lines={price.lines} total={{ label: payment ? `Total ${PAYMENT_STATUS_LABELS[payment.status].toLowerCase()}` : "Total", amount: booking.totalPrice }} />
+            <Txt variant="small" color="muted">{payment?.status === "REFUNDED" ? `${formatEuros(payment.amount)} libérés, rien n'est débité.` : "Paiement simulé, aucune carte n'est débitée."}</Txt>
+          </View>
+
+          {clientCanCancel(status) ? <Button title="Annuler la réservation" variant="danger" onPress={() => void cancel()} loading={setStatus.isPending} /> : null}
+        </View>
+      </ScrollView>
+      {toReview && !reviewClosed ? <ReviewSheet bookingId={id} cleanerName={firstName(cleaner.fullName)} onClose={() => setReviewClosed(true)} /> : null}
+    </Screen>
+  );
+}
+
+const useStyles = makeStyles(() => ({
+  scroll: { paddingBottom: space.xxl },
+  map: { height: 280 },
+  headline: { padding: space.lg, paddingTop: space.xl, gap: 2 },
+  body: { paddingHorizontal: space.lg, gap: space.xl },
+  group: { gap: space.md },
+  review: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm },
+  comment: { width: "100%" },
+}));

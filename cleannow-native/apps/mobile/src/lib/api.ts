@@ -4,55 +4,59 @@ import type {
   AvailableBookingDTO,
   BookingDTO,
   BookingStatus,
+  BookingsQuery,
+  BookingSummaryDTO,
+  CleanerCardDTO,
   CleanerProfileDTO,
+  CleanerPublicDTO,
   CleanerStatsDTO,
   CreateBookingInput,
   CreateReviewInput,
   DemoAccountKey,
+  LatLng,
   LoginInput,
+  MessageDTO,
   NearbyCleanerDTO,
+  PageDTO,
   RegisterInput,
   ReviewDTO,
   UserDTO,
 } from "@cleannow/shared";
 import { apiRequest } from "./http";
 
+const booking = (id: string, action = "") => `/api/bookings/${encodeURIComponent(id)}${action}`;
+const favorite = (id: string) => `/api/favorites/${encodeURIComponent(id)}`;
+
 export const api = {
-  login: (input: LoginInput) => apiRequest<AuthResponse>("/api/auth/login", { method: "POST", body: input, auth: false }),
-  register: (input: RegisterInput) =>
-    apiRequest<AuthResponse>("/api/auth/register", { method: "POST", body: input, auth: false }),
+  login: (body: LoginInput) => apiRequest<AuthResponse>("/api/auth/login", { method: "POST", body, auth: false }),
+  register: (body: RegisterInput) => apiRequest<AuthResponse>("/api/auth/register", { method: "POST", body, auth: false }),
   demoLogin: (account: DemoAccountKey) =>
     apiRequest<AuthResponse>("/api/auth/demo-login", { method: "POST", body: { account }, auth: false }),
+  logout: (refreshToken: string) => apiRequest<null>("/api/auth/logout", { method: "POST", body: { refreshToken }, auth: false }),
   me: () => apiRequest<UserDTO>("/api/auth/me"),
 
-  nearbyCleaners: (lat: number, lng: number, radiusKm = 15) =>
-    apiRequest<NearbyCleanerDTO[]>(`/api/cleaners/nearby?lat=${lat}&lng=${lng}&radiusKm=${radiusKm}`),
+  nearbyCleaners: ({ lat, lng }: LatLng) =>
+    apiRequest<NearbyCleanerDTO[]>(`/api/cleaners/nearby?lat=${lat}&lng=${lng}&radiusKm=15`),
+  cleaner: (id: string) => apiRequest<CleanerPublicDTO>(`/api/cleaners/${encodeURIComponent(id)}`),
+  favorites: () => apiRequest<CleanerCardDTO[]>("/api/favorites"),
+  setFavorite: (id: string, on: boolean) => apiRequest<null>(favorite(id), { method: on ? "PUT" : "DELETE" }),
 
-  setAvailability: (input: AvailabilityInput) =>
-    apiRequest<CleanerProfileDTO>("/api/cleaner/availability", { method: "PATCH", body: input }),
-  availableBookings: (coords: { lat: number; lng: number } | null) =>
-    apiRequest<AvailableBookingDTO[]>(
-      "/api/cleaner/available-bookings" + (coords ? `?lat=${coords.lat}&lng=${coords.lng}` : ""),
-    ),
-  cleanerStats: () => apiRequest<CleanerStatsDTO>("/api/cleaner/stats"),
+  setAvailability: (body: AvailabilityInput) => apiRequest<CleanerProfileDTO>("/api/cleaner/availability", { method: "PATCH", body }),
+  radar: () => apiRequest<AvailableBookingDTO[]>("/api/cleaner/available-bookings"),
+  stats: () => apiRequest<CleanerStatsDTO>("/api/cleaner/stats"),
 
-  createBooking: (input: CreateBookingInput) =>
-    apiRequest<BookingDTO>("/api/bookings", { method: "POST", body: input }),
-  bookings: () => apiRequest<BookingDTO[]>("/api/bookings"),
-  booking: (id: string) => apiRequest<BookingDTO>(`/api/bookings/${encodeURIComponent(id)}`),
-  acceptBooking: (id: string) =>
-    apiRequest<BookingDTO>(`/api/bookings/${encodeURIComponent(id)}/accept`, { method: "POST" }),
-  updateBookingStatus: (id: string, status: BookingStatus) =>
-    apiRequest<BookingDTO>(`/api/bookings/${encodeURIComponent(id)}/status`, { method: "PATCH", body: { status } }),
+  createBooking: (body: CreateBookingInput) => apiRequest<BookingDTO>("/api/bookings", { method: "POST", body }),
+  bookings: (scope: BookingsQuery["scope"], cursor: string | null = null) =>
+    apiRequest<PageDTO<BookingSummaryDTO>>(`/api/bookings?scope=${scope}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`),
+  booking: (id: string) => apiRequest<BookingDTO>(booking(id)),
+  accept: (id: string) => apiRequest<BookingDTO>(booking(id, "/accept"), { method: "POST" }),
+  decline: (id: string) => apiRequest<null>(booking(id, "/decline"), { method: "POST" }),
+  release: (id: string) => apiRequest<null>(booking(id, "/release"), { method: "POST" }),
+  setStatus: (id: string, status: BookingStatus) => apiRequest<BookingDTO>(booking(id, "/status"), { method: "PATCH", body: { status } }),
 
-  createReview: (input: CreateReviewInput) => apiRequest<ReviewDTO>("/api/reviews", { method: "POST", body: input }),
-};
+  messages: (id: string) => apiRequest<MessageDTO[]>(booking(id, "/messages")),
+  sendMessage: (id: string, body: string) => apiRequest<MessageDTO>(booking(id, "/messages"), { method: "POST", body: { body } }),
+  readMessages: (id: string) => apiRequest<null>(booking(id, "/messages/read"), { method: "POST" }),
 
-export const queryKeys = {
-  me: ["me"] as const,
-  bookings: ["bookings"] as const,
-  booking: (id: string) => ["booking", id] as const,
-  nearby: (lat: number, lng: number) => ["nearby", lat.toFixed(3), lng.toFixed(3)] as const,
-  availableBookings: ["available-bookings"] as const,
-  cleanerStats: ["cleaner-stats"] as const,
+  createReview: (body: CreateReviewInput) => apiRequest<ReviewDTO>("/api/reviews", { method: "POST", body }),
 };

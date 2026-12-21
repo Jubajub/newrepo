@@ -3,13 +3,13 @@ import { create } from "zustand";
 export type SocketStatus = "idle" | "connecting" | "connected" | "reconnecting" | "error";
 
 interface ConnectionState {
-  socketStatus: SocketStatus;
-  lastError: string | null;
-  setStatus: (status: SocketStatus, error?: string | null) => void;
+  status: SocketStatus;
+  message: string | null;
+  setStatus: (status: SocketStatus, message?: string | null) => void;
 }
 
 export const useConnection = create<ConnectionState>()((set) => ({
-  socketStatus: "idle",
-  lastError: null,
-  setStatus: (socketStatus, error = null) => set({ socketStatus, lastError: error }),
+  status: "idle",
+  message: null,
+  setStatus: (status, message = null) => set({ status, message }),
 }));

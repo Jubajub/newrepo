@@ -1,71 +1,71 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Figtree_400Regular } from "@expo-google-fonts/figtree/400Regular";
+import { Figtree_600SemiBold } from "@expo-google-fonts/figtree/600SemiBold";
+import { Gabarito_700Bold } from "@expo-google-fonts/gabarito/700Bold";
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { Sparkles } from "lucide-react-native";
-import { ErrorState } from "../src/components/ui";
+import { Empty, FeedbackHost, Torchon, Txt } from "../src/components/ui";
+import { CloudOff } from "../src/components/ui/icons";
 import { useBootstrap } from "../src/hooks/useBootstrap";
-import { ApiError } from "../src/lib/http";
+import { useRealtime } from "../src/hooks/useRealtime";
+import { persistOptions, queryClient } from "../src/lib/queryClient";
 import { useSession } from "../src/store/session";
-import { colors } from "../src/theme";
-
-function createQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 15_000,
-        retry: (failureCount, error) => {
-          // Inutile de réessayer une erreur métier (4xx) ; on réessaie les erreurs réseau/serveur.
-          if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
-          return failureCount < 2;
-        },
-      },
-      mutations: { retry: false },
-    },
-  });
-}
+import { makeStyles, MAX_WIDTH, space, useScheme } from "../src/theme";
 
 function Splash() {
+  const styles = useStyles();
   return (
     <View style={styles.splash}>
-      <Sparkles size={48} color={colors.white} />
-      <Text style={styles.brand}>CleanNow</Text>
+      <Txt variant="display" color="brandInk">CleanNow</Txt>
+      <Torchon color="sun" style={styles.splashMark} />
     </View>
   );
 }
 
-function RootNavigator() {
+function Navigator() {
+  const styles = useStyles();
   const { error, retry } = useBootstrap();
   const status = useSession((s) => s.status);
+  useRealtime();
 
-  if (error) return <ErrorState message={error} onRetry={retry} />;
+  if (error !== null) {
+    return (
+      <View style={styles.center}>
+        <Empty icon={CloudOff} title="Serveur injoignable" message={error} action={{ label: "Réessayer", onPress: retry }} />
+      </View>
+    );
+  }
   if (status === "loading") return <Splash />;
-
-  return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-      <Stack.Screen name="index" />
-      <Stack.Screen name="(auth)" />
-      <Stack.Screen name="(client)" />
-      <Stack.Screen name="(cleaner)" />
-    </Stack>
-  );
+  return <Stack screenOptions={{ headerShown: false, contentStyle: styles.content }} />;
 }
 
 export default function RootLayout() {
-  const [queryClient] = useState(createQueryClient);
+  const styles = useStyles();
+  const scheme = useScheme();
+  const [fontsLoaded, fontError] = useFonts({ Figtree_400Regular, Figtree_600SemiBold, Gabarito_700Bold });
   return (
     <SafeAreaProvider>
-      <QueryClientProvider client={queryClient}>
-        <StatusBar style="dark" />
-        <RootNavigator />
-      </QueryClientProvider>
+      <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
+        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+        <View style={styles.page}>
+          <View style={styles.app}>
+            {fontsLoaded || fontError ? <Navigator /> : <Splash />}
+            <FeedbackHost />
+          </View>
+        </View>
+      </PersistQueryClientProvider>
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
-  splash: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary, gap: 12 },
-  brand: { color: colors.white, fontSize: 32, fontWeight: "800", letterSpacing: 0.5 },
-});
+const useStyles = makeStyles((c) => ({
+  page: { flex: 1, alignItems: "center", backgroundColor: c.sunken },
+  app: { flex: 1, width: "100%", maxWidth: MAX_WIDTH, backgroundColor: c.bg },
+  content: { backgroundColor: c.bg },
+  center: { flex: 1, justifyContent: "center" },
+  splash: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.lg, backgroundColor: c.brand },
+  splashMark: { width: 172 },
+}));

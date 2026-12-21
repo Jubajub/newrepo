@@ -1,348 +1,255 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import * as Location from "expo-location";
 import { router } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
-import { ChevronDown, ChevronUp, Crosshair, MapPin, Search, Zap } from "lucide-react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, ScrollView, useWindowDimensions, View } from "react-native";
 import {
   BOOKING_OPTION_LABELS,
   computePrice,
   createBookingSchema,
   formatEuros,
-  isActiveStatus,
   PRICING,
+  RECURRENCE_LABELS,
   type BookingOptions,
   type LatLng,
+  type Recurrence,
 } from "@cleannow/shared";
-import { LeafletMap, type LeafletMapHandle, type MapMarker } from "../../../src/components/LeafletMap";
-import { PriceSummary } from "../../../src/components/PriceSummary";
-import { ScreenHeader } from "../../../src/components/ScreenHeader";
-import { Button, Chip, Field, InlineNotice, SectionTitle } from "../../../src/components/ui";
-import { reverseGeocode, useCurrentLocation } from "../../../src/hooks/useCurrentLocation";
-import { api, queryKeys } from "../../../src/lib/api";
-import { formatDistance, initials } from "../../../src/lib/format";
-import { errorMessage } from "../../../src/lib/http";
-import { availableHours, buildSlot, DAY_OPTIONS } from "../../../src/lib/schedule";
-import { colors, radius, shadow, spacing } from "../../../src/theme";
+import { ActiveBanner } from "../../../src/components/booking/ActiveBanner";
+import { CleanerPicker } from "../../../src/components/booking/CleanerPicker";
+import { PriceLines } from "../../../src/components/booking/PriceLines";
+import { MapView, type MapMarker } from "../../../src/components/map/MapView";
+import { Button, ChipRow, Field, Footer, Header, IconButton, Screen, Segmented, Toggle, Txt } from "../../../src/components/ui";
+import { LocateFixed, MapPin, Search } from "../../../src/components/ui/icons";
+import { reportError, useActiveBookings, useCreateBooking, useFavorites, useNearbyCleaners } from "../../../src/hooks/queries";
+import { initials, plural } from "../../../src/lib/format";
+import { addressOf, findAddress, getCurrentPosition } from "../../../src/lib/location";
+import { availableHours, bookableDays, buildSlot } from "../../../src/lib/schedule";
+import { showToast } from "../../../src/store/feedback";
+import { useOrderDraft } from "../../../src/store/orderDraft";
+import { makeStyles, space, useColors } from "../../../src/theme";
 
-const DURATIONS = [1, 2, 3, 4, 5, 6];
-const OPTION_KEYS = Object.keys(BOOKING_OPTION_LABELS) as (keyof BookingOptions)[];
+const WHEN = [
+  { value: false, label: "Maintenant" },
+  { value: true, label: "Planifier" },
+] as const;
+const DURATIONS = [1, 2, 3, 4, 5, 6].map((h) => ({ value: h, label: `${h} h` }));
+const FREQUENCIES = (Object.keys(RECURRENCE_LABELS) as Recurrence[]).map((value) => ({ value, label: RECURRENCE_LABELS[value] }));
+const OPTIONS: { key: keyof BookingOptions; hint: string }[] = [
+  { key: "ironing", hint: `+${PRICING.ironingHourlyCents / 100} €/h` },
+  { key: "windows", hint: `+${PRICING.windowsFlatCents / 100} €` },
+  { key: "suppliesProvided", hint: `+${PRICING.suppliesFlatCents / 100} €` },
+];
+const PICKED_ON_MAP = "Point choisi sur la carte";
 
 export default function OrderScreen() {
-  const queryClient = useQueryClient();
-  const mapRef = useRef<LeafletMapHandle>(null);
-  const location = useCurrentLocation();
-
-  const [point, setPoint] = useState<LatLng | null>(null);
-  const [address, setAddress] = useState("");
-  const [geocoding, setGeocoding] = useState(false);
+  const styles = useStyles();
+  // Sur les plus petits téléphones, le libellé long serait coupé à côté du prix.
+  const narrow = useWindowDimensions().width < 360;
+  const colors = useColors();
+  const draft = useOrderDraft();
+  const { point, address, durationHours, later, dayOffset, recurrence, options, preferred, notes, update } = draft;
+  const [locating, setLocating] = useState(false);
   const [addressError, setAddressError] = useState<string | null>(null);
-  const [duration, setDuration] = useState(2);
-  const [mode, setMode] = useState<"now" | "later">("now");
-  const [dayOffset, setDayOffset] = useState(0);
-  const [hour, setHour] = useState<number | null>(null);
-  const [options, setOptions] = useState<BookingOptions>({ ironing: false, windows: false, suppliesProvided: false });
-  const [collapsed, setCollapsed] = useState(false);
 
-  // Initialise le point d'intervention sur la position de l'utilisateur.
+  const active = useActiveBookings().data?.[0];
+  const nearby = useNearbyCleaners(point);
+  const favorites = useFavorites();
+  const create = useCreateBooking();
+
+  const locate = async () => {
+    setLocating(true);
+    const { coords, warning } = await getCurrentPosition();
+    const label = warning === null ? await addressOf(coords) : null;
+    update({ point: coords, address: label ?? (warning === null ? "Ma position actuelle" : "") });
+    setAddressError(warning);
+    setLocating(false);
+  };
+  const needsPosition = point === null;
   useEffect(() => {
-    if (point || !location.coords) return;
-    const coords = location.coords;
-    setPoint(coords);
-    void reverseGeocode(coords).then((label) => {
-      setAddress((current) => (current.length > 0 ? current : (label ?? "Ma position actuelle")));
-    });
-  }, [location.coords, point]);
+    if (needsPosition) void locate();
+    // Une seule localisation à l'ouverture, puis à la demande.
+  }, [needsPosition]);
 
-  const nearby = useQuery({
-    queryKey: point ? queryKeys.nearby(point.lat, point.lng) : ["nearby", "none"],
-    queryFn: () => (point ? api.nearbyCleaners(point.lat, point.lng) : Promise.resolve([])),
-    enabled: point !== null,
-    refetchInterval: 15_000,
-  });
-
-  const bookings = useQuery({ queryKey: queryKeys.bookings, queryFn: api.bookings });
-  const activeBooking = bookings.data?.find((b) => isActiveStatus(b.status));
-
-  const hours = useMemo(() => availableHours(dayOffset), [dayOffset]);
-  useEffect(() => {
-    if (hour === null || !hours.includes(hour)) setHour(hours[0] ?? null);
-  }, [hours, hour]);
-
-  const price = computePrice({ durationHours: duration, options, immediate: mode === "now" });
-
-  const createBooking = useMutation({
-    mutationFn: api.createBooking,
-    onSuccess: async (booking) => {
-      queryClient.setQueryData(queryKeys.booking(booking.id), booking);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.bookings });
-      router.push(`/booking/${booking.id}`);
-    },
-  });
-
-  const selectPoint = async (p: LatLng) => {
-    setPoint(p);
+  const pickOnMap = async (coords: LatLng) => {
     setAddressError(null);
-    setAddress("Point sélectionné sur la carte");
-    const label = await reverseGeocode(p);
-    if (label) setAddress(label);
+    update({ point: coords, address: PICKED_ON_MAP });
+    const label = await addressOf(coords);
+    if (label && useOrderDraft.getState().address === PICKED_ON_MAP) update({ address: label });
   };
 
-  const searchAddress = async () => {
-    if (address.trim().length < 3) {
-      setAddressError("Saisissez une adresse plus précise.");
-      return;
-    }
-    setGeocoding(true);
-    setAddressError(null);
+  const search = async () => {
+    setLocating(true);
     try {
-      const [first] = await Location.geocodeAsync(address);
-      if (!first) {
-        setAddressError("Adresse introuvable. Touchez la carte pour placer le point.");
-        return;
-      }
-      const p = { lat: first.latitude, lng: first.longitude };
-      setPoint(p);
-      mapRef.current?.flyTo(p, 16);
+      const found = address.trim().length < 3 ? null : await findAddress(address);
+      if (found) update({ point: found });
+      setAddressError(found ? null : "Adresse introuvable. Touchez la carte pour placer le point.");
     } catch {
       setAddressError("Recherche d'adresse indisponible. Touchez la carte pour placer le point.");
-    } finally {
-      setGeocoding(false);
     }
+    setLocating(false);
   };
 
-  const recenter = async () => {
-    const coords = await location.refresh();
-    void selectPoint(coords);
-    mapRef.current?.flyTo(coords, 15);
-  };
+  const days = bookableDays();
+  const day = days.some((d) => d.offset === dayOffset) ? dayOffset : (days[0]?.offset ?? 1);
+  const hours = availableHours(day);
+  const hour = draft.hour !== null && hours.includes(draft.hour) ? draft.hour : (hours[0] ?? 8);
+  const frequency = later ? recurrence : "NONE";
+  const price = computePrice({ durationHours, options, immediate: !later, recurrence: frequency });
 
   const submit = () => {
-    if (!point) {
-      setAddressError("Choisissez l'adresse d'intervention (tap sur la carte).");
-      return;
-    }
-    const scheduledAt = mode === "later" && hour !== null ? buildSlot(dayOffset, hour).toISOString() : null;
-    if (mode === "later" && scheduledAt === null) {
-      setAddressError("Aucun créneau disponible ce jour-là : choisissez un autre jour.");
-      return;
-    }
     const parsed = createBookingSchema.safeParse({
-      address: address.trim(),
-      lat: point.lat,
-      lng: point.lng,
-      durationHours: duration,
-      scheduledAt,
+      address,
+      ...point,
+      durationHours,
+      scheduledAt: later ? buildSlot(day, hour).toISOString() : null,
       options,
+      recurrence: frequency,
+      preferredCleanerId: preferred?.id ?? null,
+      notes,
     });
     if (!parsed.success) {
-      setAddressError(parsed.error.issues[0]?.message ?? "Formulaire invalide.");
+      const message = parsed.error.issues[0]?.message ?? "Formulaire invalide.";
+      setAddressError(message);
+      showToast({ tone: "danger", title: message });
       return;
     }
-    createBooking.mutate(parsed.data);
+    create.mutate(parsed.data, {
+      onSuccess: (booking) => {
+        update({ later: false, recurrence: "NONE", preferred: null, notes: "" });
+        router.push(`/booking/${booking.id}`);
+      },
+      onError: reportError("Commande non envoyée"),
+    });
   };
 
-  const markers: MapMarker[] = [];
-  if (point) markers.push({ id: "destination", lat: point.lat, lng: point.lng, kind: "client", label: "Adresse d'intervention" });
-  for (const c of nearby.data ?? []) {
-    markers.push({
-      id: `cleaner-${c.userId}`,
-      lat: c.lat,
-      lng: c.lng,
-      kind: "cleaner",
-      initials: initials(c.fullName),
-      label: `${c.fullName.split(" ")[0] ?? c.fullName} · ★ ${c.ratingAvg.toFixed(1)} · ${formatDistance(c.distanceKm)}`,
-    });
-  }
+  const markers: MapMarker[] = (nearby.data ?? []).map((c) => ({
+    id: c.userId,
+    lat: c.lat,
+    lng: c.lng,
+    kind: c.userId === preferred?.id ? "selected" : "cleaner",
+    text: initials(c.fullName),
+    label: c.fullName,
+  }));
+  if (point) markers.push({ id: "home", ...point, kind: "home", label: "Adresse du ménage" });
 
-  const nearbyCount = nearby.data?.length ?? 0;
+  const online = nearby.data?.length;
+  const subtitle = nearby.isError
+    ? "Prestataires indisponibles pour le moment"
+    : online === undefined
+      ? "Recherche des prestataires proches"
+      : online === 0
+        ? "Aucun prestataire en ligne près d'ici"
+        : `${plural(online, "prestataire")} en ligne près d'ici`;
 
   return (
-    <View style={styles.root}>
-      <ScreenHeader
-        title="Commander un ménage"
-        subtitle={
-          nearby.isError
-            ? "Prestataires indisponibles (erreur réseau)"
-            : nearby.isLoading
-              ? "Recherche de prestataires…"
-              : `${nearbyCount} prestataire${nearbyCount > 1 ? "s" : ""} en ligne à proximité`
-        }
-        showSignOut
-      />
-      <View style={styles.mapWrap}>
-        <LeafletMap
-          ref={mapRef}
-          markers={markers}
-          center={point ?? undefined}
-          selectable
-          onPress={(p) => void selectPoint(p)}
-          fitKey={point && nearby.isSuccess ? "initial" : undefined}
-        />
-        <Pressable style={styles.locateBtn} onPress={() => void recenter()} accessibilityRole="button" accessibilityLabel="Utiliser ma position">
-          <Crosshair size={22} color={colors.primaryDark} />
-        </Pressable>
-        {activeBooking ? (
-          <Pressable style={styles.activeBanner} onPress={() => router.push(`/booking/${activeBooking.id}`)}>
-            <Zap size={16} color={colors.white} />
-            <Text style={styles.activeText}>Réservation en cours — toucher pour suivre</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.sheetWrap} pointerEvents="box-none">
-        <View style={[styles.sheet, collapsed && styles.sheetCollapsed]}>
-          <Pressable onPress={() => setCollapsed((c) => !c)} style={styles.handleRow} accessibilityRole="button" accessibilityLabel={collapsed ? "Déplier le panneau" : "Replier le panneau"}>
-            <View style={styles.handle} />
-            <View style={styles.handleSummary}>
-              <Text style={styles.handleTitle}>
-                {duration} h · {mode === "now" ? "Immédiat" : "Planifié"} · {formatEuros(price.totalPrice)}
-              </Text>
-              {collapsed ? <ChevronUp size={20} color={colors.textMuted} /> : <ChevronDown size={20} color={colors.textMuted} />}
-            </View>
-          </Pressable>
-
-          {collapsed ? (
-            <Button title="Confirmer la réservation" size="lg" onPress={submit} loading={createBooking.isPending} />
-          ) : (
-            <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-              {location.error ? <InlineNotice tone="warning" message={location.error} /> : null}
-
-              <View style={styles.addressRow}>
-                <View style={styles.flex}>
-                  <Field
-                    label="Adresse (ou touchez la carte)"
-                    value={address}
-                    onChangeText={(v) => {
-                      setAddress(v);
-                      setAddressError(null);
-                    }}
-                    placeholder="12 rue de France, Nice"
-                    returnKeyType="search"
-                    onSubmitEditing={() => void searchAddress()}
-                    error={addressError}
-                    icon={<MapPin size={18} color={colors.textMuted} />}
-                  />
-                </View>
-                <Pressable onPress={() => void searchAddress()} style={styles.searchBtn} accessibilityRole="button" accessibilityLabel="Rechercher l'adresse">
-                  <Search size={20} color={colors.white} />
-                </Pressable>
-              </View>
-              {geocoding ? <Text style={styles.muted}>Recherche de l'adresse…</Text> : null}
-
-              <View>
-                <SectionTitle>Durée</SectionTitle>
-                <View style={styles.chips}>
-                  {DURATIONS.filter((d) => d >= PRICING.minDurationHours && d <= PRICING.maxDurationHours).map((d) => (
-                    <Chip key={d} label={`${d} h`} selected={duration === d} onPress={() => setDuration(d)} />
-                  ))}
-                </View>
-              </View>
-
-              <View>
-                <SectionTitle>Quand ?</SectionTitle>
-                <View style={styles.chips}>
-                  <Chip label="Dès que possible" selected={mode === "now"} onPress={() => setMode("now")} />
-                  <Chip label="Planifier" selected={mode === "later"} onPress={() => setMode("later")} />
-                </View>
-                {mode === "later" ? (
-                  <View style={styles.scheduleBox}>
-                    <View style={styles.chips}>
-                      {DAY_OPTIONS.map((d) => (
-                        <Chip key={d.offset} label={d.label} selected={dayOffset === d.offset} onPress={() => setDayOffset(d.offset)} />
-                      ))}
-                    </View>
-                    {hours.length === 0 ? (
-                      <Text style={styles.muted}>Plus aucun créneau aujourd'hui, choisissez demain.</Text>
-                    ) : (
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                        {hours.map((h) => (
-                          <Chip key={h} label={`${h} h 00`} selected={hour === h} onPress={() => setHour(h)} />
-                        ))}
-                      </ScrollView>
-                    )}
-                  </View>
-                ) : null}
-              </View>
-
-              <View>
-                <SectionTitle>Options</SectionTitle>
-                {OPTION_KEYS.map((key) => (
-                  <View key={key} style={styles.optionRow}>
-                    <Text style={styles.optionLabel}>{BOOKING_OPTION_LABELS[key]}</Text>
-                    <Switch
-                      value={options[key]}
-                      onValueChange={(v) => setOptions((o) => ({ ...o, [key]: v }))}
-                      trackColor={{ true: colors.primary, false: colors.border }}
-                      thumbColor={colors.white}
-                    />
-                  </View>
-                ))}
-              </View>
-
-              <PriceSummary price={price} />
-              {createBooking.error ? <InlineNotice tone="danger" message={errorMessage(createBooking.error)} /> : null}
-              {nearby.isSuccess && nearbyCount === 0 ? (
-                <InlineNotice tone="warning" message="Aucun prestataire en ligne pour l'instant : votre demande restera visible dès qu'un prestataire se connecte." />
-              ) : null}
-              <Button title="Confirmer la réservation" size="lg" onPress={submit} loading={createBooking.isPending} disabled={!point} />
-            </ScrollView>
-          )}
+    <Screen>
+      <Header title="Commander" subtitle={subtitle} />
+      {active ? <ActiveBanner booking={active} /> : null}
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+        <View>
+          <MapView
+            style={styles.map}
+            markers={markers}
+            center={point ?? undefined}
+            fitKey={point ? `${point.lat},${point.lng},${nearby.isSuccess}` : "vide"}
+            onPress={(p) => void pickOnMap(p)}
+            onMarkerPress={(id) => {
+              const cleaner = nearby.data?.find((c) => c.userId === id);
+              if (cleaner) update({ preferred: { id, name: cleaner.fullName } });
+            }}
+          />
+          <View style={styles.locate}>
+            <IconButton icon={LocateFixed} label="Utiliser ma position" tone="raised" color="brandText" onPress={() => void locate()} />
+          </View>
         </View>
-      </KeyboardAvoidingView>
-    </View>
+
+        <View style={styles.form}>
+          <Field
+            label="Où ?"
+            icon={MapPin}
+            value={address}
+            onChangeText={(text) => {
+              setAddressError(null);
+              update({ address: text });
+            }}
+            placeholder="12 rue de France, Nice"
+            returnKeyType="search"
+            onSubmitEditing={() => void search()}
+            error={addressError}
+            right={
+              locating
+                ? <ActivityIndicator color={colors.brandText} style={styles.spinner} />
+                : <IconButton icon={Search} label="Rechercher l'adresse" onPress={() => void search()} />
+            }
+          />
+
+          <View style={styles.group}>
+            <Txt variant="heading">Quand ?</Txt>
+            <Segmented label="Moment" options={WHEN} value={later} onChange={(value) => update({ later: value })} />
+            {later ? (
+              <>
+                <ChipRow label="Jour" options={days.map((d) => ({ value: d.offset, label: d.label }))} value={day} onChange={(offset) => update({ dayOffset: offset ?? day })} />
+                <ChipRow label="Heure" options={hours.map((h) => ({ value: h, label: `${h} h` }))} value={hour} onChange={(value) => update({ hour: value })} />
+                <Segmented label="Fréquence" options={FREQUENCIES} value={recurrence} onChange={(value) => update({ recurrence: value })} />
+                {recurrence !== "NONE" ? (
+                  <Txt variant="small" color="muted">
+                    {PRICING.recurringDiscountRate * 100} % de remise à chaque passage. Le suivant est créé automatiquement, vous pouvez l'annuler à tout moment.
+                  </Txt>
+                ) : null}
+              </>
+            ) : null}
+          </View>
+
+          <View style={styles.group}>
+            <Txt variant="heading">Combien de temps ?</Txt>
+            <Segmented label="Durée" options={DURATIONS} value={durationHours} onChange={(value) => update({ durationHours: value })} />
+          </View>
+
+          <View>
+            <Txt variant="heading">En plus</Txt>
+            {OPTIONS.map(({ key, hint }) => (
+              <Toggle key={key} label={BOOKING_OPTION_LABELS[key]} hint={hint} value={options[key]} onChange={(on) => update({ options: { ...options, [key]: on } })} />
+            ))}
+          </View>
+
+          <View style={styles.group}>
+            <Txt variant="heading">Avec qui ?</Txt>
+            <CleanerPicker nearby={nearby.data ?? []} favorites={favorites.data ?? []} immediate={!later} />
+          </View>
+
+          <Field
+            label="Consignes, visibles seulement une fois la mission acceptée"
+            value={notes}
+            onChangeText={(text) => update({ notes: text })}
+            placeholder="Digicode, étage, animaux…"
+            multiline
+            maxLength={300}
+          />
+
+          <View style={styles.group}>
+            <Txt variant="heading">Votre prix</Txt>
+            <PriceLines lines={price.lines} />
+            <Txt variant="small" color="muted">Paiement simulé : montant réservé à la commande, encaissé à la fin du ménage.</Txt>
+          </View>
+        </View>
+      </ScrollView>
+
+      <Footer style={styles.footer}>
+        <View>
+          <Txt variant="small" color="muted">Total</Txt>
+          <Txt variant="title" tabular>{formatEuros(price.totalPrice)}</Txt>
+        </View>
+        <Button title={later ? (narrow ? "Réserver" : "Réserver ce créneau") : narrow ? "Commander" : "Commander maintenant"} onPress={submit} loading={create.isPending} style={styles.flex} />
+      </Footer>
+    </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background },
+const useStyles = makeStyles(() => ({
   flex: { flex: 1 },
-  mapWrap: { flex: 1 },
-  locateBtn: {
-    position: "absolute",
-    right: spacing.lg,
-    top: spacing.lg,
-    backgroundColor: colors.surface,
-    padding: 10,
-    borderRadius: radius.pill,
-    ...shadow,
-  },
-  activeBanner: {
-    position: "absolute",
-    left: spacing.lg,
-    right: 72,
-    top: spacing.lg,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    backgroundColor: colors.info,
-    paddingVertical: 10,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    ...shadow,
-  },
-  activeText: { color: colors.white, fontWeight: "700", fontSize: 13, flex: 1 },
-  sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "68%" },
-  sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.lg,
-    ...shadow,
-  },
-  sheetCollapsed: { paddingBottom: spacing.md },
-  handleRow: { paddingTop: spacing.sm, paddingBottom: spacing.md, gap: spacing.sm },
-  handle: { alignSelf: "center", width: 44, height: 5, borderRadius: 3, backgroundColor: colors.border },
-  handleSummary: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  handleTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
-  scroll: { flexGrow: 0 },
-  scrollContent: { gap: spacing.lg, paddingBottom: spacing.md },
-  addressRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
-  searchBtn: { backgroundColor: colors.primary, padding: 12, borderRadius: radius.md, marginBottom: 1 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  scheduleBox: { marginTop: spacing.md, gap: spacing.md },
-  optionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6 },
-  optionLabel: { fontSize: 15, color: colors.text },
-  muted: { fontSize: 13, color: colors.textMuted },
-});
+  scroll: { paddingBottom: space.xl },
+  map: { height: 236 },
+  locate: { position: "absolute", right: space.md, bottom: space.md },
+  spinner: { width: 44 },
+  form: { padding: space.lg, gap: space.xl },
+  group: { gap: space.md },
+  footer: { flexDirection: "row", alignItems: "center", gap: space.lg },
+}));

@@ -2,7 +2,7 @@ import { io, type Socket } from "socket.io-client";
 import type { ClientToServerEvents, ServerToClientEvents, SocketAck } from "@cleannow/shared";
 import { API_URL } from "../config/api";
 import { useConnection } from "../store/connection";
-import { sessionStore } from "../store/session";
+import { useSession } from "../store/session";
 import { refreshAccessToken } from "./http";
 
 export type CleanNowSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -25,7 +25,7 @@ export function connectSocket(): CleanNowSocket {
     reconnectionDelay: 1_000,
     reconnectionDelayMax: 8_000,
     timeout: 10_000,
-    auth: (cb) => cb({ token: sessionStore.getState().tokens?.accessToken ?? "" }),
+    auth: (cb) => cb({ token: useSession.getState().tokens?.accessToken ?? "" }),
   });
 
   s.on("connect", () => {
@@ -38,24 +38,27 @@ export function connectSocket(): CleanNowSocket {
       useConnection.getState().setStatus("idle");
       return;
     }
-    useConnection.getState().setStatus("reconnecting", "Connexion temps réel perdue. Reconnexion en cours…");
+    useConnection.getState().setStatus("reconnecting", "Connexion perdue, reconnexion…");
     // Le serveur a fermé la connexion : socket.io ne se reconnecte pas seul dans ce cas.
     if (reason === "io server disconnect") s.connect();
   });
   s.io.on("reconnect_attempt", () => {
-    useConnection.getState().setStatus("reconnecting", "Connexion temps réel perdue. Reconnexion en cours…");
+    useConnection.getState().setStatus("reconnecting", "Connexion perdue, reconnexion…");
   });
   s.on("connect_error", (err) => {
     const isAuth = /jeton|session|authentification/i.test(err.message);
     if (isAuth && authFailures < 2) {
       authFailures += 1;
-      void refreshAccessToken().then((fresh) => {
-        if (fresh) s.connect();
-        else useConnection.getState().setStatus("error", "Session expirée : reconnectez-vous.");
-      });
+      refreshAccessToken().then(
+        (fresh) => {
+          if (fresh) s.connect();
+          else useConnection.getState().setStatus("error", "Session expirée : reconnectez-vous.");
+        },
+        () => setTimeout(() => s.connect(), 3_000),
+      );
       return;
     }
-    useConnection.getState().setStatus("reconnecting", "Serveur temps réel injoignable. Nouvelle tentative…");
+    useConnection.getState().setStatus("reconnecting", "Serveur injoignable, nouvelle tentative…");
   });
 
   socket = s;

@@ -1,30 +1,24 @@
-export interface DayOption {
-  offset: number;
-  label: string;
-}
-
-export const DAY_OPTIONS: DayOption[] = [
-  { offset: 0, label: "Aujourd'hui" },
-  { offset: 1, label: "Demain" },
-  { offset: 2, label: "Après-demain" },
-];
+import { formatDay } from "./format";
 
 const FIRST_HOUR = 8;
 const LAST_HOUR = 20;
-
-/** Créneaux horaires disponibles pour un jour donné (au moins 1 h dans le futur). */
-export function availableHours(dayOffset: number, now: Date = new Date()): number[] {
-  const hours: number[] = [];
-  for (let h = FIRST_HOUR; h <= LAST_HOUR; h += 1) {
-    const slot = buildSlot(dayOffset, h, now);
-    if (slot.getTime() - now.getTime() >= 60 * 60 * 1000) hours.push(h);
-  }
-  return hours;
-}
+const BOOKABLE_DAYS = 14;
+const NOTICE_MS = 3_600_000;
 
 export function buildSlot(dayOffset: number, hour: number, now: Date = new Date()): Date {
-  const d = new Date(now);
-  d.setDate(d.getDate() + dayOffset);
-  d.setHours(hour, 0, 0, 0);
-  return d;
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, hour);
+}
+
+/** Heures réservables un jour donné, au moins une heure à l'avance. */
+export function availableHours(dayOffset: number, now: Date = new Date()): number[] {
+  return Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i).filter(
+    (hour) => buildSlot(dayOffset, hour, now).getTime() - now.getTime() >= NOTICE_MS,
+  );
+}
+
+/** Jours proposés : les 14 prochains, sauf aujourd'hui s'il n'y reste aucun créneau. */
+export function bookableDays(now: Date = new Date()): { offset: number; label: string }[] {
+  return Array.from({ length: BOOKABLE_DAYS }, (_, offset) => offset)
+    .filter((offset) => availableHours(offset, now).length > 0)
+    .map((offset) => ({ offset, label: formatDay(buildSlot(offset, 12, now), true) }));
 }

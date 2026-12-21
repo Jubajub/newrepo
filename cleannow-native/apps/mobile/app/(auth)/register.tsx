@@ -1,73 +1,58 @@
-import { Link } from "expo-router";
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Lock, Mail, Phone, User } from "lucide-react-native";
-import { registerSchema, type RegisterInput } from "@cleannow/shared";
-import { Button, Card, Chip, Field, InlineNotice } from "../../src/components/ui";
+import { ScrollView } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { registerSchema } from "@cleannow/shared";
+import { Button, Field, Header, Screen, Segmented, Txt } from "../../src/components/ui";
 import { useAuthActions } from "../../src/hooks/useAuthActions";
 import { errorMessage } from "../../src/lib/http";
-import { colors, spacing } from "../../src/theme";
+import { space } from "../../src/theme";
 
-type FormKey = "email" | "password" | "fullName" | "phone";
+type Role = "CLIENT" | "CLEANER";
+type FieldName = "fullName" | "phone" | "email" | "password";
+
+const ROLES = [
+  { value: "CLIENT", label: "Je cherche un ménage" },
+  { value: "CLEANER", label: "Je propose mes services" },
+] as const;
 
 export default function RegisterScreen() {
+  const { bottom } = useSafeAreaInsets();
   const { register } = useAuthActions();
-  const [form, setForm] = useState<Record<FormKey, string>>({ email: "", password: "", fullName: "", phone: "" });
-  const [role, setRole] = useState<RegisterInput["role"]>("CLIENT");
-  const [errors, setErrors] = useState<Partial<Record<FormKey, string>>>({});
+  const [role, setRole] = useState<Role>("CLIENT");
+  const [values, setValues] = useState<Record<FieldName, string>>({ fullName: "", phone: "", email: "", password: "" });
+  const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
 
-  const update = (key: FormKey) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+  const field = (name: FieldName) => ({
+    value: values[name],
+    onChangeText: (text: string) => {
+      setValues((v) => ({ ...v, [name]: text }));
+      setErrors((e) => ({ ...e, [name]: undefined }));
+    },
+    error: errors[name] ?? null,
+  });
 
   const submit = () => {
-    const parsed = registerSchema.safeParse({ ...form, role });
-    if (!parsed.success) {
-      const next: Partial<Record<FormKey, string>> = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0];
-        if (key === "email" || key === "password" || key === "fullName" || key === "phone") next[key] ??= issue.message;
-      }
-      setErrors(next);
-      return;
+    const parsed = registerSchema.safeParse({ ...values, role });
+    if (parsed.success) {
+      setErrors({});
+      register.mutate(parsed.data);
+    } else {
+      setErrors(Object.fromEntries(parsed.error.issues.map((issue) => [String(issue.path[0]), issue.message])));
     }
-    setErrors({});
-    register.mutate(parsed.data);
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.title}>Créer un compte</Text>
-          <Card style={styles.card}>
-            <Text style={styles.label}>Je suis…</Text>
-            <View style={styles.row}>
-              <Chip label="Client" selected={role === "CLIENT"} onPress={() => setRole("CLIENT")} />
-              <Chip label="Prestataire de ménage" selected={role === "CLEANER"} onPress={() => setRole("CLEANER")} />
-            </View>
-            <Field label="Nom complet" value={form.fullName} onChangeText={update("fullName")} placeholder="Camille Durand" error={errors.fullName} icon={<User size={18} color={colors.textMuted} />} />
-            <Field label="Adresse e-mail" value={form.email} onChangeText={update("email")} autoCapitalize="none" keyboardType="email-address" placeholder="vous@exemple.fr" error={errors.email} icon={<Mail size={18} color={colors.textMuted} />} />
-            <Field label="Téléphone" value={form.phone} onChangeText={update("phone")} keyboardType="phone-pad" placeholder="06 12 34 56 78" error={errors.phone} icon={<Phone size={18} color={colors.textMuted} />} />
-            <Field label="Mot de passe (8 caractères min.)" value={form.password} onChangeText={update("password")} secureTextEntry placeholder="••••••••" error={errors.password} icon={<Lock size={18} color={colors.textMuted} />} />
-            {register.error ? <InlineNotice tone="danger" message={errorMessage(register.error)} /> : null}
-            <Button title="Créer mon compte" onPress={submit} loading={register.isPending} />
-            <Link href="/login" style={styles.link}>
-              Déjà inscrit ? Se connecter
-            </Link>
-          </Card>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <Screen>
+      <Header title="Créer un compte" backTo="/login" />
+      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: bottom + space.xl }} keyboardShouldPersistTaps="handled">
+        <Segmented label="Type de compte" options={ROLES} value={role} onChange={setRole} />
+        <Field label="Nom complet" autoComplete="name" placeholder="Camille Roux" {...field("fullName")} />
+        <Field label="Téléphone" autoComplete="tel" keyboardType="phone-pad" placeholder="06 12 34 56 78" {...field("phone")} />
+        <Field label="E-mail" autoComplete="email" autoCapitalize="none" keyboardType="email-address" placeholder="vous@exemple.fr" {...field("email")} />
+        <Field label="Mot de passe (8 caractères minimum)" autoComplete="new-password" secureTextEntry onSubmitEditing={submit} {...field("password")} />
+        {register.error ? <Txt variant="small" color="danger" accessibilityLiveRegion="polite">{errorMessage(register.error)}</Txt> : null}
+        <Button title="Créer mon compte" onPress={submit} loading={register.isPending} />
+      </ScrollView>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  flex: { flex: 1 },
-  content: { padding: spacing.xl, gap: spacing.lg },
-  title: { fontSize: 26, fontWeight: "800", color: colors.text, marginTop: spacing.lg },
-  card: { gap: spacing.md },
-  label: { fontSize: 13, fontWeight: "600", color: colors.textMuted },
-  row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  link: { color: colors.primaryDark, fontWeight: "600", textAlign: "center", paddingVertical: spacing.sm },
-});

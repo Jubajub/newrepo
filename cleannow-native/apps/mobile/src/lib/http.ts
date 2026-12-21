@@ -1,6 +1,6 @@
 import type { ApiErrorBody, AuthResponse } from "@cleannow/shared";
 import { API_URL, REQUEST_TIMEOUT_MS } from "../config/api";
-import { sessionStore } from "../store/session";
+import { useSession } from "../store/session";
 
 export class ApiError extends Error {
   constructor(
@@ -18,7 +18,7 @@ export class ApiError extends Error {
 }
 
 const NETWORK_MESSAGE =
-  "Impossible de joindre le serveur CleanNow. Vérifiez votre connexion et que l'API est lancée (" + API_URL + ").";
+  "Impossible de joindre le serveur CleanNow (" + API_URL + "). Vérifiez votre connexion.";
 
 function isApiErrorBody(value: unknown): value is ApiErrorBody {
   if (typeof value !== "object" || value === null || !("error" in value)) return false;
@@ -33,7 +33,7 @@ export function errorMessage(err: unknown): string {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   auth?: boolean;
 }
@@ -73,26 +73,27 @@ async function parseBody(res: Response): Promise<unknown> {
 
 let refreshInFlight: Promise<string | null> | null = null;
 
-/** Renouvelle l'accessToken une seule fois même si plusieurs requêtes échouent en parallèle. */
+/**
+ * Renouvelle le jeton d'accès, une seule fois même si plusieurs requêtes échouent en parallèle.
+ * Renvoie `null` si la session est révoquée ; lève une erreur si le serveur est injoignable (la session est alors conservée).
+ */
 export function refreshAccessToken(): Promise<string | null> {
-  if (refreshInFlight) return refreshInFlight;
-  const refreshToken = sessionStore.getState().tokens?.refreshToken;
-  if (!refreshToken) return Promise.resolve(null);
-  refreshInFlight = (async () => {
-    try {
-      const res = await rawRequest("/api/auth/refresh", { method: "POST", body: { refreshToken } }, null);
-      if (!res.ok) return null;
-      const data = (await parseBody(res)) as AuthResponse;
-      await sessionStore.getState().setTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken });
-      sessionStore.getState().setUser(data.user);
-      return data.accessToken;
-    } catch {
-      return null;
-    } finally {
-      refreshInFlight = null;
-    }
-  })();
+  refreshInFlight ??= requestNewTokens().finally(() => {
+    refreshInFlight = null;
+  });
   return refreshInFlight;
+}
+
+async function requestNewTokens(): Promise<string | null> {
+  const refreshToken = useSession.getState().tokens?.refreshToken;
+  if (!refreshToken) return null;
+  const res = await rawRequest("/api/auth/refresh", { method: "POST", body: { refreshToken } }, null);
+  if (res.status === 401) return null;
+  if (!res.ok) throw new ApiError("Le serveur est momentanément indisponible.", res.status, "HTTP_" + res.status);
+  const { accessToken, refreshToken: next, user } = (await parseBody(res)) as AuthResponse;
+  await useSession.getState().setTokens({ accessToken, refreshToken: next });
+  useSession.getState().setUser(user);
+  return accessToken;
 }
 
 /**
@@ -101,7 +102,7 @@ export function refreshAccessToken(): Promise<string | null> {
  */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const useAuth = options.auth ?? true;
-  const token = useAuth ? (sessionStore.getState().tokens?.accessToken ?? null) : null;
+  const token = useAuth ? (useSession.getState().tokens?.accessToken ?? null) : null;
   let res = await rawRequest(path, options, token);
 
   if (res.status === 401 && useAuth && token) {
@@ -109,7 +110,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     if (fresh) {
       res = await rawRequest(path, options, fresh);
     } else {
-      await sessionStore.getState().signOut();
+      await useSession.getState().signOut();
       throw new ApiError("Votre session a expiré. Veuillez vous reconnecter.", 401, "UNAUTHORIZED");
     }
   }

@@ -1,19 +1,19 @@
-import Tabs from "expo-router/js-tabs";
-import { Radar, Wallet } from "lucide-react-native";
-import { colors } from "../../../src/theme";
+import { CalendarDays, Radar, User, Wallet } from "../../../src/components/ui/icons";
+import { TabsLayout } from "../../../src/components/ui/TabsLayout";
+import { useActiveBookings, useRadar } from "../../../src/hooks/queries";
 
 export default function CleanerTabs() {
+  const unread = useActiveBookings().data?.reduce((sum, b) => sum + b.unreadMessages, 0);
+  // Lit le cache rempli par l'écran Radar et le temps réel, sans requête supplémentaire.
+  const requests = useRadar(false).data?.length;
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarLabelStyle: { fontSize: 12, fontWeight: "600" },
-      }}
-    >
-      <Tabs.Screen name="radar" options={{ title: "Radar", tabBarIcon: ({ color, size }) => <Radar color={color} size={size} /> }} />
-      <Tabs.Screen name="earnings" options={{ title: "Revenus", tabBarIcon: ({ color, size }) => <Wallet color={color} size={size} /> }} />
-    </Tabs>
+    <TabsLayout
+      items={[
+        { name: "radar", title: "Radar", icon: Radar, badge: requests },
+        { name: "agenda", title: "Agenda", icon: CalendarDays, badge: unread },
+        { name: "earnings", title: "Revenus", icon: Wallet },
+        { name: "profile", title: "Compte", icon: User },
+      ]}
+    />
   );
 }

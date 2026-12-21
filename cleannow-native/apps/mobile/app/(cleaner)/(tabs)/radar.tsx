@@ -1,189 +1,113 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Switch, Text, Vibration, View } from "react-native";
-import { Power, Radar, Zap } from "lucide-react-native";
-import { haversineKm, roundKm, type AvailableBookingDTO } from "@cleannow/shared";
-import { RequestCard } from "../../../src/components/RequestCard";
-import { ScreenHeader } from "../../../src/components/ScreenHeader";
-import { EmptyState, ErrorState, InlineNotice, LoadingState } from "../../../src/components/ui";
-import { getCurrentCoords, useCurrentLocation } from "../../../src/hooks/useCurrentLocation";
-import { useSocketEvent } from "../../../src/hooks/useSocket";
-import { api, queryKeys } from "../../../src/lib/api";
-import { ApiError, errorMessage } from "../../../src/lib/http";
+import { FlatList, RefreshControl, Switch, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { formatEuros, SERVICE_RADIUS_CHOICES_KM, type AvailableBookingDTO } from "@cleannow/shared";
+import { RequestCard } from "../../../src/components/booking/RequestCard";
+import { MapView, type MapMarker } from "../../../src/components/map/MapView";
+import { ConnectionBar, Empty, Failure, Screen, Segmented, Skeleton, Txt } from "../../../src/components/ui";
+import { Radar } from "../../../src/components/ui/icons";
+import { useAvailability, useRadar, useStats } from "../../../src/hooks/queries";
+import { formatDateTime, plural } from "../../../src/lib/format";
+import { getCurrentPosition } from "../../../src/lib/location";
+import { showToast } from "../../../src/store/feedback";
 import { useSession } from "../../../src/store/session";
-import { notify } from "../../../src/lib/dialogs";
-import { colors, radius, shadow, spacing } from "../../../src/theme";
+import { makeStyles, space, useColors } from "../../../src/theme";
 
-const ACTIVE_STATUSES = ["ACCEPTED", "ON_THE_WAY", "IN_PROGRESS"] as const;
+const RADII = SERVICE_RADIUS_CHOICES_KM.map((km) => ({ value: km as number, label: `${km} km` }));
+
+function openMission(request: AvailableBookingDTO): void {
+  if (request.scheduledAt === null) router.push(`/mission/${request.id}`);
+  else showToast({ tone: "success", title: "Ajoutée à votre agenda", message: formatDateTime(request.scheduledAt), action: { label: "Voir", onPress: () => router.navigate("/agenda") } });
+}
 
 export default function RadarScreen() {
-  const queryClient = useQueryClient();
-  const user = useSession((s) => s.user);
-  const setUser = useSession((s) => s.setUser);
-  const location = useCurrentLocation();
-  const [online, setOnline] = useState(user?.cleanerProfile?.isAvailable ?? false);
-  const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const styles = useStyles();
+  const colors = useColors();
+  const { top } = useSafeAreaInsets();
+  const profile = useSession((s) => s.user?.cleanerProfile);
+  const online = profile?.isAvailable ?? false;
+  const radiusKm = profile?.serviceRadiusKm ?? 15;
+  const availability = useAvailability();
+  const radar = useRadar(online);
+  const today = useStats().data?.todayEarnings ?? 0;
+  const requests = online ? (radar.data ?? []) : [];
 
-  const myBookings = useQuery({ queryKey: queryKeys.bookings, queryFn: api.bookings });
-  const activeMission = myBookings.data?.find((b) => (ACTIVE_STATUSES as readonly string[]).includes(b.status));
+  /** Met à jour la position en même temps : les demandes proposées dépendent de l'endroit où l'on se trouve. */
+  const goOnline = async (isAvailable: boolean) => {
+    const position = isAvailable ? await getCurrentPosition() : null;
+    if (position?.warning) showToast({ tone: "sun", title: "Position approximative", message: position.warning });
+    availability.mutate({ isAvailable, ...position?.coords });
+  };
 
-  const requests = useQuery({
-    queryKey: queryKeys.availableBookings,
-    queryFn: () => api.availableBookings(location.coords),
-    enabled: online,
-    refetchInterval: online ? 30_000 : false,
-  });
-
-  // Recharge la liste avec les bonnes distances dès que la position GPS est connue.
-  useEffect(() => {
-    if (online && location.coords) void queryClient.invalidateQueries({ queryKey: queryKeys.availableBookings });
-  }, [online, location.coords, queryClient]);
-
-  const availability = useMutation({
-    mutationFn: async (next: boolean) => {
-      const coords = next ? (location.coords ?? (await getCurrentCoords()).coords) : null;
-      return api.setAvailability(coords ? { isAvailable: next, lat: coords.lat, lng: coords.lng } : { isAvailable: next });
-    },
-    onMutate: (next) => setOnline(next),
-    onSuccess: (profile) => {
-      setOnline(profile.isAvailable);
-      if (user) setUser({ ...user, cleanerProfile: profile });
-      if (profile.isAvailable) void requests.refetch();
-    },
-    onError: (err, next) => {
-      setOnline(!next);
-      notify("Changement de statut impossible", errorMessage(err));
-    },
-  });
-
-  const updateRequests = (fn: (list: AvailableBookingDTO[]) => AvailableBookingDTO[]) =>
-    queryClient.setQueryData<AvailableBookingDTO[]>(queryKeys.availableBookings, (old) => fn(old ?? []));
-
-  useSocketEvent("booking:new_request", (booking) => {
-    const coords = location.coords;
-    const distanceKm = coords ? roundKm(haversineKm(coords, { lat: booking.lat, lng: booking.lng })) : null;
-    updateRequests((list) => [{ ...booking, distanceKm }, ...list.filter((b) => b.id !== booking.id)].sort(
-      (a, b) => (a.distanceKm ?? Number.MAX_VALUE) - (b.distanceKm ?? Number.MAX_VALUE),
-    ));
-    Vibration.vibrate(250);
-  });
-  useSocketEvent("booking:taken", ({ bookingId }) => updateRequests((list) => list.filter((b) => b.id !== bookingId)));
-  useSocketEvent("booking:status_changed", (booking) => {
-    if (booking.status !== "PENDING") updateRequests((list) => list.filter((b) => b.id !== booking.id));
-    void myBookings.refetch();
-  });
-
-  const accept = useMutation({
-    mutationFn: (id: string) => api.acceptBooking(id),
-    onMutate: (id) => setAcceptingId(id),
-    onSuccess: async (booking) => {
-      queryClient.setQueryData(queryKeys.booking(booking.id), booking);
-      updateRequests((list) => list.filter((b) => b.id !== booking.id));
-      await queryClient.invalidateQueries({ queryKey: queryKeys.bookings });
-      router.push(`/mission/${booking.id}`);
-    },
-    onError: (err, id) => {
-      if (err instanceof ApiError && err.status === 409) updateRequests((list) => list.filter((b) => b.id !== id));
-      notify("Mission non attribuée", errorMessage(err));
-    },
-    onSettled: () => setAcceptingId(null),
-  });
-
-  const list = requests.data ?? [];
-
-  let body;
-  if (!online) {
-    body = (
-      <EmptyState
-        icon={<Power size={42} color={colors.textMuted} />}
-        title="Vous êtes hors ligne"
-        message="Passez en ligne pour recevoir les demandes de ménage autour de vous en temps réel."
-      />
-    );
-  } else if (requests.isLoading) {
-    body = <LoadingState message="Recherche de missions autour de vous…" />;
-  } else if (requests.isError) {
-    body = <ErrorState message={errorMessage(requests.error)} onRetry={() => void requests.refetch()} />;
-  } else if (list.length === 0) {
-    body = (
-      <EmptyState
-        icon={<Radar size={42} color={colors.primary} />}
-        title="En attente de demandes…"
-        message="Les nouvelles missions apparaîtront ici instantanément. Gardez l'application ouverte."
-      />
-    );
-  } else {
-    body = (
-      <FlatList
-        data={list}
-        keyExtractor={(b) => b.id}
-        contentContainerStyle={styles.list}
-        refreshControl={<RefreshControl refreshing={requests.isRefetching} onRefresh={() => void requests.refetch()} tintColor={colors.primary} />}
-        renderItem={({ item }) => (
-          <RequestCard
-            request={item}
-            accepting={acceptingId === item.id}
-            disabled={acceptingId !== null || activeMission !== undefined}
-            onAccept={() => accept.mutate(item.id)}
-          />
-        )}
-      />
-    );
-  }
+  const here = profile?.currentLat != null && profile.currentLng != null ? { lat: profile.currentLat, lng: profile.currentLng } : null;
+  const markers: MapMarker[] = requests.map((r) => ({ id: r.id, lat: r.lat, lng: r.lng, kind: "request", text: `${Math.round(r.cleanerPayout)} €`, label: r.address }));
+  if (here) markers.push({ id: "me", ...here, kind: "me", label: "Vous" });
 
   return (
-    <View style={styles.root}>
-      <ScreenHeader title={`Bonjour ${user?.fullName.split(" ")[0] ?? ""}`} subtitle="Radar des missions" showSignOut />
-      <View style={styles.top}>
-        <Pressable
-          onPress={() => availability.mutate(!online)}
-          disabled={availability.isPending}
-          style={[styles.toggle, online ? styles.toggleOn : styles.toggleOff]}
-          accessibilityRole="switch"
-          accessibilityState={{ checked: online, busy: availability.isPending }}
-        >
+    <Screen>
+      <View style={[styles.hero, { paddingTop: top + space.md }]}>
+        <View style={styles.line}>
           <View style={styles.flex}>
-            <Text style={[styles.toggleTitle, online && styles.white]}>{online ? "En ligne" : "Hors ligne"}</Text>
-            <Text style={[styles.toggleSub, online && styles.whiteMuted]}>
-              {availability.isPending ? "Mise à jour…" : online ? "Vous recevez les demandes" : "Touchez pour recevoir des missions"}
-            </Text>
+            <Txt variant="title" color="brandInk" accessibilityRole="header">{online ? "Vous êtes en ligne" : "Vous êtes hors ligne"}</Txt>
+            <Txt color="brandInk" tabular>{formatEuros(today)} gagnés aujourd'hui</Txt>
           </View>
           <Switch
             value={online}
-            onValueChange={(v) => availability.mutate(v)}
             disabled={availability.isPending}
-            trackColor={{ true: colors.primaryDark, false: colors.border }}
-            thumbColor={colors.white}
+            onValueChange={(value) => void goOnline(value)}
+            accessibilityLabel="Recevoir des demandes"
+            trackColor={{ false: "rgba(255,255,255,0.3)", true: colors.sun }}
+            thumbColor="#FFFFFF"
+            {...{ activeThumbColor: "#FFFFFF" }}
             style={styles.switch}
           />
-        </Pressable>
-        {location.error && online ? <InlineNotice tone="warning" message={location.error} /> : null}
-        {activeMission ? (
-          <Pressable style={styles.activeBanner} onPress={() => router.push(`/mission/${activeMission.id}`)}>
-            <Zap size={16} color={colors.white} />
-            <Text style={styles.activeText}>Mission en cours chez {activeMission.client.fullName} — toucher pour reprendre</Text>
-          </Pressable>
+        </View>
+        {online ? (
+          <Segmented label="Rayon d'intervention" options={RADII} value={radiusKm} onChange={(serviceRadiusKm) => availability.mutate({ isAvailable: true, serviceRadiusKm })} onBrand />
         ) : null}
       </View>
-      {body}
-    </View>
+      <ConnectionBar />
+      <FlatList
+        data={requests}
+        keyExtractor={(r) => r.id}
+        renderItem={({ item }) => <RequestCard request={item} onAccepted={openMission} />}
+        contentContainerStyle={styles.list}
+        refreshControl={online ? <RefreshControl refreshing={availability.isPending} onRefresh={() => void goOnline(true)} tintColor={colors.brandText} /> : undefined}
+        ListHeaderComponent={
+          online ? (
+            <View style={styles.header}>
+              <MapView
+                style={styles.map}
+                markers={markers}
+                circle={here && requests.length === 0 ? { center: here, radiusKm } : null}
+                fitKey={requests.length === 0 ? `${radiusKm}-${here?.lat ?? 0}` : requests.map((r) => r.id).join()}
+              />
+              {requests.length > 0 ? <Txt variant="heading">{plural(requests.length, "demande")} près de vous</Txt> : null}
+            </View>
+          ) : undefined
+        }
+        ListEmptyComponent={
+          !online ? (
+            <Empty icon={Radar} title="Prêt à travailler ?" message="Passez en ligne pour recevoir les demandes proches de vous." action={{ label: "Passer en ligne", onPress: () => void goOnline(true) }} />
+          ) : radar.isError ? (
+            <Failure error={radar.error} onRetry={() => void radar.refetch()} />
+          ) : radar.isPending ? (
+            <Skeleton rows={2} height={210} />
+          ) : (
+            <Empty icon={Radar} title="En attente de demandes" message={`Les nouvelles demandes à moins de ${radiusKm} km s'affichent ici immédiatement.`} />
+          )
+        }
+      />
+    </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background },
+const useStyles = makeStyles((c) => ({
   flex: { flex: 1 },
-  top: { padding: spacing.lg, gap: spacing.md },
-  toggle: { flexDirection: "row", alignItems: "center", padding: spacing.xl, borderRadius: radius.lg, ...shadow },
-  toggleOn: { backgroundColor: colors.primary },
-  toggleOff: { backgroundColor: colors.surface },
-  toggleTitle: { fontSize: 26, fontWeight: "900", color: colors.text },
-  toggleSub: { fontSize: 14, color: colors.textMuted, marginTop: 2 },
-  white: { color: colors.white },
-  whiteMuted: { color: "rgba(255,255,255,0.85)" },
-  switch: { transform: [{ scaleX: 1.4 }, { scaleY: 1.4 }] },
-  activeBanner: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: colors.info, padding: spacing.md, borderRadius: radius.md },
-  activeText: { color: colors.white, fontWeight: "700", flex: 1 },
-  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-});
+  hero: { gap: space.md, paddingHorizontal: space.lg, paddingBottom: space.lg, backgroundColor: c.brand },
+  line: { flexDirection: "row", alignItems: "center", gap: space.md },
+  switch: { transform: [{ scale: 1.25 }], marginRight: space.sm },
+  list: { padding: space.lg, gap: space.md },
+  header: { gap: space.lg, marginTop: -space.lg, marginHorizontal: -space.lg, paddingHorizontal: space.lg, paddingBottom: space.xs },
+  map: { height: 190, marginHorizontal: -space.lg },
+}));

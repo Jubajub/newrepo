@@ -1,8 +1,11 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import type { AuthResponse, AuthTokens, UserDTO } from "@cleannow/shared";
 import { clearTokens, saveTokens } from "../lib/secureStorage";
 
 export type SessionStatus = "loading" | "authenticated" | "anonymous";
+
+const USER_KEY = "cleannow.user";
 
 interface SessionState {
   status: SessionStatus;
@@ -11,32 +14,35 @@ interface SessionState {
   signIn: (auth: AuthResponse) => Promise<void>;
   setTokens: (tokens: AuthTokens) => Promise<void>;
   setUser: (user: UserDTO) => void;
-  restore: (tokens: AuthTokens, user: UserDTO) => void;
   signOut: () => Promise<void>;
-  markAnonymous: () => void;
 }
 
+/** Les jetons vont dans le trousseau sécurisé ; le profil, non sensible, dans le stockage courant. */
 export const useSession = create<SessionState>()((set) => ({
   status: "loading",
   user: null,
   tokens: null,
-  signIn: async (auth) => {
-    const tokens = { accessToken: auth.accessToken, refreshToken: auth.refreshToken };
-    await saveTokens(tokens);
-    set({ status: "authenticated", user: auth.user, tokens });
+  signIn: async ({ user, accessToken, refreshToken }) => {
+    const tokens = { accessToken, refreshToken };
+    await Promise.all([saveTokens(tokens), AsyncStorage.setItem(USER_KEY, JSON.stringify(user))]);
+    set({ status: "authenticated", user, tokens });
   },
   setTokens: async (tokens) => {
-    await saveTokens(tokens);
     set({ tokens });
+    await saveTokens(tokens);
   },
-  setUser: (user) => set({ user }),
-  restore: (tokens, user) => set({ status: "authenticated", tokens, user }),
+  setUser: (user) => {
+    set({ user });
+    void AsyncStorage.setItem(USER_KEY, JSON.stringify(user));
+  },
   signOut: async () => {
-    await clearTokens();
     set({ status: "anonymous", user: null, tokens: null });
+    await Promise.all([clearTokens(), AsyncStorage.removeItem(USER_KEY)]);
   },
-  markAnonymous: () => set({ status: "anonymous", user: null, tokens: null }),
 }));
 
-/** Accès hors React (client HTTP, socket). */
-export const sessionStore = useSession;
+/** Profil de la dernière session : permet d'ouvrir l'application sans attendre le réseau. */
+export async function loadCachedUser(): Promise<UserDTO | null> {
+  const raw = await AsyncStorage.getItem(USER_KEY);
+  return raw ? (JSON.parse(raw) as UserDTO) : null;
+}

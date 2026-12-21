@@ -1,124 +1,94 @@
-import { Link } from "expo-router";
+import { router } from "expo-router";
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Lock, Mail, Sparkles, User, Zap } from "lucide-react-native";
+import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { loginSchema, type DemoAccountKey } from "@cleannow/shared";
-import { Button, Card, Field, InlineNotice } from "../../src/components/ui";
 import { API_URL } from "../../src/config/api";
+import { Button, Field, Screen, Txt } from "../../src/components/ui";
+import { ClothArt } from "../../src/components/ui/ClothArt";
+import { ChevronRight, House, SprayCan } from "../../src/components/ui/icons";
 import { useAuthActions } from "../../src/hooks/useAuthActions";
 import { errorMessage } from "../../src/lib/http";
-import { colors, spacing } from "../../src/theme";
+import { makeStyles, MAX_WIDTH, radius, space, useColors } from "../../src/theme";
 
-const DEMO_BUTTONS: { account: DemoAccountKey; title: string; subtitle: string }[] = [
-  { account: "client", title: "Démo Client", subtitle: "Julien · client@demo.fr" },
-  { account: "cleaner1", title: "Démo Prestataire 1", subtitle: "Claire · claire@demo.fr" },
-  { account: "cleaner2", title: "Démo Prestataire 2", subtitle: "Nadia · nadia@demo.fr" },
+const DEMO: { account: DemoAccountKey; title: string; subtitle: string; icon: typeof House }[] = [
+  { account: "client", title: "Démo Client", subtitle: "Commander et suivre un ménage", icon: House },
+  { account: "cleaner1", title: "Démo Prestataire 1", subtitle: "Claire, à 1 km du centre de Nice", icon: SprayCan },
+  { account: "cleaner2", title: "Démo Prestataire 2", subtitle: "Nadia, pour tester la concurrence", icon: SprayCan },
 ];
 
 export default function LoginScreen() {
-  const { login, demo } = useAuthActions();
+  const styles = useStyles();
+  const colors = useColors();
+  const { top, bottom } = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
-  const [pendingDemo, setPendingDemo] = useState<DemoAccountKey | null>(null);
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const { login, demo } = useAuthActions();
+  const failure = login.error ?? demo.error;
+  const error = invalid ?? (failure ? errorMessage(failure) : null);
 
   const submit = () => {
     const parsed = loginSchema.safeParse({ email, password });
-    if (!parsed.success) {
-      const errors: { email?: string; password?: string } = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0];
-        if (key === "email" || key === "password") errors[key] = issue.message;
-      }
-      setFieldErrors(errors);
-      return;
-    }
-    setFieldErrors({});
-    login.mutate(parsed.data);
+    setInvalid(parsed.success ? null : (parsed.error.issues[0]?.message ?? "Formulaire invalide."));
+    if (parsed.success) login.mutate(parsed.data);
   };
-
-  const runDemo = (account: DemoAccountKey) => {
-    setPendingDemo(account);
-    demo.mutate(account, { onSettled: () => setPendingDemo(null) });
-  };
-
-  const error = login.error ?? demo.error;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <View style={styles.hero}>
-            <View style={styles.logo}>
-              <Sparkles size={34} color={colors.white} />
-            </View>
-            <Text style={styles.title}>CleanNow</Text>
-            <Text style={styles.subtitle}>Un prestataire de ménage chez vous, en quelques minutes.</Text>
+    <Screen>
+      <ScrollView contentContainerStyle={{ paddingBottom: bottom + space.xl }} keyboardShouldPersistTaps="handled">
+        <View style={[styles.hero, { paddingTop: top + space.lg }]}>
+          <ClothArt width={Math.min(width, MAX_WIDTH)} />
+          <View style={styles.heroText}>
+            <Txt variant="display" color="brandInk" accessibilityRole="header">Un ménage,{"\n"}maintenant.</Txt>
+            <Txt color="brandInk">Un prestataire vérifié près de chez vous, suivi en direct jusqu'à votre porte.</Txt>
+          </View>
+        </View>
+
+        <View style={styles.body}>
+          <Txt variant="heading">Essayer en un geste</Txt>
+          <View style={styles.demos}>
+            {DEMO.map(({ account, title, subtitle, icon: Icon }, i) => (
+              <Pressable
+                key={account}
+                onPress={() => demo.mutate(account)}
+                disabled={demo.isPending}
+                accessibilityRole="button"
+                accessibilityLabel={title}
+                style={({ pressed }) => [styles.demo, i > 0 && styles.separator, (pressed || demo.isPending) && styles.dim]}
+              >
+                <Icon size={24} color={colors.brandText} />
+                <View style={styles.flex}>
+                  <Txt variant="strong">{title}</Txt>
+                  <Txt variant="small" color="muted">{subtitle}</Txt>
+                </View>
+                <ChevronRight size={20} color={colors.faint} />
+              </Pressable>
+            ))}
           </View>
 
-          <Card style={styles.card}>
-            <Text style={styles.cardTitle}>Tester en 2 secondes</Text>
-            {DEMO_BUTTONS.map((d) => (
-              <Button
-                key={d.account}
-                title={`${d.title} — ${d.subtitle}`}
-                variant={d.account === "client" ? "primary" : "secondary"}
-                icon={d.account === "client" ? <User size={18} color={colors.white} /> : <Zap size={18} color={colors.primaryDark} />}
-                loading={pendingDemo === d.account}
-                disabled={pendingDemo !== null || login.isPending}
-                onPress={() => runDemo(d.account)}
-              />
-            ))}
-          </Card>
-
-          <Card style={styles.card}>
-            <Text style={styles.cardTitle}>Connexion</Text>
-            <Field
-              label="Adresse e-mail"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              autoComplete="email"
-              keyboardType="email-address"
-              placeholder="vous@exemple.fr"
-              error={fieldErrors.email}
-              icon={<Mail size={18} color={colors.textMuted} />}
-            />
-            <Field
-              label="Mot de passe"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoComplete="password"
-              placeholder="••••••••"
-              error={fieldErrors.password}
-              icon={<Lock size={18} color={colors.textMuted} />}
-              onSubmitEditing={submit}
-            />
-            {error ? <InlineNotice tone="danger" message={errorMessage(error)} /> : null}
-            <Button title="Se connecter" onPress={submit} loading={login.isPending} disabled={pendingDemo !== null} />
-            <Link href="/register" style={styles.link}>
-              Pas encore de compte ? Créer un compte
-            </Link>
-          </Card>
-          <Text style={styles.footer}>Serveur : {API_URL}</Text>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+          <Txt variant="heading" style={styles.section}>Se connecter</Txt>
+          <Field label="E-mail" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" placeholder="vous@exemple.fr" />
+          <Field label="Mot de passe" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" onSubmitEditing={submit} />
+          {error !== null ? <Txt variant="small" color="danger" accessibilityLiveRegion="polite">{error}</Txt> : null}
+          <Button title="Se connecter" onPress={submit} loading={login.isPending} />
+          <Button title="Créer un compte" variant="ghost" onPress={() => router.push("/register")} />
+          {__DEV__ ? <Txt variant="caption" color="muted" center>API : {API_URL}</Txt> : null}
+        </View>
+      </ScrollView>
+    </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
+const useStyles = makeStyles((c) => ({
   flex: { flex: 1 },
-  content: { padding: spacing.xl, gap: spacing.lg },
-  hero: { alignItems: "center", gap: spacing.sm, marginTop: spacing.lg },
-  logo: { width: 68, height: 68, borderRadius: 20, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
-  title: { fontSize: 30, fontWeight: "800", color: colors.text },
-  subtitle: { fontSize: 15, color: colors.textMuted, textAlign: "center" },
-  card: { gap: spacing.md },
-  cardTitle: { fontSize: 17, fontWeight: "700", color: colors.text },
-  link: { color: colors.primaryDark, fontWeight: "600", textAlign: "center", paddingVertical: spacing.sm },
-  footer: { textAlign: "center", color: colors.textMuted, fontSize: 12 },
-});
+  hero: { backgroundColor: c.brand },
+  heroText: { padding: space.xl, paddingTop: space.lg, gap: space.sm },
+  body: { padding: space.lg, paddingTop: space.xl, gap: space.md },
+  section: { marginTop: space.lg },
+  demos: { borderRadius: radius.md, backgroundColor: c.sunken, overflow: "hidden" },
+  demo: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.lg },
+  separator: { borderTopWidth: 1, borderTopColor: c.line },
+  dim: { opacity: 0.6 },
+}));
