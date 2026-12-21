@@ -50,6 +50,9 @@ function check(condition: boolean, label: string): void {
   console.log(`  ✔ ${label}`);
 }
 
+/** Jour courant à Paris, quel que soit le fuseau de la machine qui lance le test. */
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main(): Promise<void> {
@@ -240,7 +243,7 @@ async function main(): Promise<void> {
     check(reviews.map((r) => r.status).sort().join() === "201,409", "Double envoi d'un avis → un seul enregistré");
     const after = await call<CleanerStatsDTO>("GET", "/api/cleaner/stats", cleaner.token);
     check(after.data.ratingAvg < before.data.ratingAvg && after.data.ratingCount === before.data.ratingCount + 1, "Note moyenne recalculée");
-    check(after.data.week.length === 7 && (after.data.week[6]?.amount ?? 0) >= 76 && after.data.todayEarnings === after.data.week[6]?.amount, "Revenus des 7 derniers jours");
+    check(after.data.week.length === 7 && (after.data.week[6]?.amount ?? 0) >= 76 && after.data.week[6]?.date === today(), "Revenus des 7 derniers jours");
     const seen = new Set<string>();
     let cursor: string | null = null;
     do {

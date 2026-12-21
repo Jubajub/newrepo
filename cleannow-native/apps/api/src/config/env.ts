@@ -17,6 +17,8 @@ const envSchema = z
     AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(30),
     /** Connexion en un clic aux comptes de démonstration. */
     DEMO_MODE: flag.optional(),
+    /** Fuseau des créneaux, des récurrences et des revenus du jour, quel que soit celui de la machine. */
+    TIME_ZONE: z.string().default("Europe/Paris"),
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   })
   .superRefine((env, ctx) => {
@@ -34,6 +36,8 @@ if (!parsed.success) {
   console.error("   Copiez apps/api/.env.example vers apps/api/.env (npm run setup le fait pour vous).");
   process.exit(1);
 }
+
+process.env.TZ = parsed.data.TIME_ZONE;
 
 export const env = { ...parsed.data, DEMO_MODE: parsed.data.DEMO_MODE ?? parsed.data.NODE_ENV !== "production" };
 export type Env = typeof env;

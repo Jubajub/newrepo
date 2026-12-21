@@ -74,6 +74,11 @@ const monday = new Date("2026-01-05T09:00:00.000Z");
 assert.equal(nextOccurrence(monday, "WEEKLY", monday).toISOString().slice(0, 10), "2026-01-12");
 assert.equal(nextOccurrence(monday, "BIWEEKLY", new Date("2026-02-01T00:00:00Z")).toISOString().slice(0, 10), "2026-02-02");
 
+// L'heure du rendez-vous est conservée au passage à l'heure d'été : 10 h à Paris reste 10 h
+process.env.TZ = "Europe/Paris";
+const beforeDst = new Date("2026-03-27T09:00:00.000Z");
+assert.equal(nextOccurrence(beforeDst, "WEEKLY", beforeDst).toISOString(), "2026-04-03T08:00:00.000Z");
+
 // Anonymisation avant acceptation
 assert.equal(maskAddress("12 rue de la Préfecture, 06300 Nice"), "rue de la Préfecture, 06300 Nice");
 assert.equal(maskAddress("8 bis quai des États-Unis"), "quai des États-Unis");

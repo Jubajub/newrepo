@@ -2,7 +2,7 @@ node_modules/
 dist/
 .env
 *.db
-*.db-journal
+*.db-*
 .expo/
 expo-env.d.ts
 apps/mobile/ios/

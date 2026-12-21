@@ -8,7 +8,7 @@
     "dev": "tsx watch --clear-screen=false src/server.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
-    "setup": "node scripts/ensure-env.mjs && prisma generate && prisma migrate deploy && prisma db seed",
+    "setup": "node scripts/ensure-env.mjs && prisma generate && prisma migrate deploy && prisma db seed -- --if-empty",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
@@ -31,7 +31,7 @@
     "typescript": "~5.9.3"
   },
   "dependencies": {
-    "@cleannow/shared": "^1.0.0",
+    "@cleannow/shared": "^2.0.0",
     "@node-rs/bcrypt": "^2.0.0",
     "@prisma/client": "~6.19.0",
     "compression": "^1.8.2",

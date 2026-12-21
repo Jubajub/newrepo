@@ -3,6 +3,8 @@ import { hash } from "@node-rs/bcrypt";
 import { PrismaClient } from "@prisma/client";
 import { computePrice, DEMO_PASSWORD, type BookingOptions } from "@cleannow/shared";
 
+process.env.TZ = process.env.TIME_ZONE ?? "Europe/Paris";
+
 const prisma = new PrismaClient();
 
 const HOUR = 3_600_000;
@@ -174,6 +176,11 @@ async function seedPlannedMission(clientId: string, cleanerId: string | undefine
 }
 
 async function main(): Promise<void> {
+  // Lancé par `npm run setup` : ne jamais effacer une base déjà utilisée.
+  if (process.argv.includes("--if-empty") && (await prisma.user.count()) > 0) {
+    console.log("✔ Base déjà remplie, données conservées (npm run db:seed pour revenir à la démo).");
+    return;
+  }
   console.log("🌱 Réinitialisation des données de démonstration…");
   await prisma.favorite.deleteMany();
   await prisma.review.deleteMany();
